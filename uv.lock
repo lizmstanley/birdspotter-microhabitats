@@ -104,7 +104,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cbc-scout-graph"
+name = "birdspotter-microhabitats"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

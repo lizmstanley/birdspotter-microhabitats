@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from cbc_scout_graph.geo import find_area, find_containing_public_poly, haversine_m
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.geo import find_area, find_containing_public_poly, haversine_m
+from birdspotter_microhabitats.models import (
     AccessTier,
     AreaPolygon,
     MicrohabitatKind,
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 HTTP_TIMEOUT_S = 35.0
 MAX_HTTP_ATTEMPTS = 3
-USER_AGENT = "CBCScoutGraph/0.1 (local community science research)"
+USER_AGENT = "BirdspotterMicrohabitats/0.1 (local community science research)"
 
 
 def _validate_https(url: str) -> None:

@@ -14,9 +14,9 @@ import numpy as np
 import numpy.typing as npt
 from sklearn.linear_model import LogisticRegression
 
-from cbc_scout_graph.config import CircleConfig
-from cbc_scout_graph.ecology import SPECIES_ECOLOGY
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.config import CircleConfig
+from birdspotter_microhabitats.ecology import SPECIES_ECOLOGY
+from birdspotter_microhabitats.models import (
     EffortAdjustedProfileRow,
     ScoredTarget,
     SpeciesTier,

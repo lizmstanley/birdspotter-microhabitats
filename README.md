@@ -1,18 +1,20 @@
-# cbc-scout-graph
+# birdspotter-microhabitats
 
-A local knowledge graph, MCP server, and KML generator for Christmas Bird Count (CBC) microhabitat scouting.
+A local microhabitat knowledge graph, MCP server, and KML generator for birding and Christmas Bird Counts.
 
-Given a count circle's area polygons, regional Audubon CBC history, 30m NLCD land cover, USGS 3DEP terrain elevation/aspect, MN DNR groundwater springs, and OpenStreetMap features, `cbc-scout-graph` matches weather-conditioned unusual species and winter owls to specific microhabitats inside each sector, tags public vs. special-access vs. private-land outreach spots, and exports KML files ready for CBC Scout.
+Given area polygons, 30m NLCD land cover, USGS 3DEP terrain elevation and aspect, state groundwater springs, OpenStreetMap features, and regional bird observation history, `birdspotter-microhabitats` identifies fine-grained birding microhabitats (springs, south-facing wooded bluffs, conifer roosts, cemeteries, emergent marshes, warm-water outflows), classifies public vs. special-access vs. private-land outreach spots, matches weather-conditioned target species and owls, and exports KML files ready for map tools such as Birdspotter / CBC Scout.
+
+Bloomington, MN (Audubon CBC circle `MNBL`) is included as the first configured example and adapter.
 
 ## What it builds
 
 - **Knowledge graph (SQLite + Neo4j Community):** Typed nodes (`Area`, `Spot`, `Microhabitat`, `Species`, `WeatherScenario`) and directed relationships (`LOCATED_IN_AREA`, `HAS_MICROHABITAT`, `PREFERS_MICROHABITAT`, `FAVORED_IN_SCENARIO`).
-- **MCP server (`cbc-scout-mcp`):** Read-only stdio MCP tools (`query_area_scouting`, `query_species_habitats`, `query_owl_guide`, `query_private_outreach`, `compare_weather_scenarios`).
-- **KML 2.2 bundle for CBC Scout:**
-  - `output/kml/<circle>-scouting.kml`: full-circle public, special-access, and roadside pointers organized by area (private parcels excluded).
+- **MCP server (`birdspotter-microhabitats-mcp`):** Read-only stdio MCP tools (`query_area_scouting`, `query_species_habitats`, `query_owl_guide`, `query_private_outreach`, `compare_weather_scenarios`).
+- **KML 2.2 bundle for Birdspotter / CBC Scout:**
+  - `output/kml/<region>-scouting.kml`: full-region public, special-access, and roadside pointers organized by area (private parcels excluded).
   - `output/kml/areas/area-<N>.kml`: one KML per area grouped by access tier.
-  - `output/kml/<circle>-private-outreach.kml`: separate coordinator-only KML for landowner permission or feeder recruitment.
-- **Interactive MapLibre preview & guides:** `output/map_preview.html`, `output/area_scouting_pointers.md`, `output/<circle>_owl_guide.md`, and `output/private_land_outreach.md`.
+  - `output/kml/<region>-private-outreach.kml`: separate coordinator-only KML for landowner permission or feeder recruitment.
+- **Interactive MapLibre preview and guides:** `output/map_preview.html`, `output/area_scouting_pointers.md`, `output/<region>_owl_guide.md`, and `output/private_land_outreach.md`.
 
 ## Setup
 
@@ -21,19 +23,19 @@ uv sync
 cp config/bloomington.example.toml config/bloomington.local.toml
 ```
 
-Edit `config/bloomington.local.toml` (gitignored) to point to your local Audubon CBC download, circle GeoJSON, NLCD GeoTIFF, and optional forecast JSON.
+Edit `config/bloomington.local.toml` (gitignored) to point to your local area polygons, NLCD GeoTIFF, optional forecast JSON, and regional species history (for example an Audubon CBC download).
 
 ### Build locally
 
 ```sh
-uv run cbc-scout-graph build --config config/bloomington.local.toml
+uv run birdspotter-microhabitats build --config config/bloomington.local.toml
 ```
 
 ### Load into local Neo4j (optional)
 
 ```sh
 docker compose up -d --wait
-uv run cbc-scout-graph build --config config/bloomington.local.toml --load-neo4j
+uv run birdspotter-microhabitats build --config config/bloomington.local.toml --load-neo4j
 ```
 
 Neo4j Browser listens on `http://127.0.0.1:7475` and Bolt on `bolt://127.0.0.1:7688` (configurable via `NEO4J_HTTP_PORT`, `NEO4J_BOLT_PORT`, and `NEO4J_PASSWORD`).
@@ -41,17 +43,17 @@ Neo4j Browser listens on `http://127.0.0.1:7475` and Bolt on `bolt://127.0.0.1:7
 ### Query via CLI or MCP
 
 ```sh
-uv run cbc-scout-graph query --area 17 --public-only
-uv run cbc-scout-graph query --species "saw-whet"
-uv run cbc-scout-graph query --owls --area 7
-uv run cbc-scout-graph query --outreach --area 21
-uv run cbc-scout-graph query --compare-scenarios
+uv run birdspotter-microhabitats query --area 17 --public-only
+uv run birdspotter-microhabitats query --species "saw-whet"
+uv run birdspotter-microhabitats query --owls --area 7
+uv run birdspotter-microhabitats query --outreach --area 21
+uv run birdspotter-microhabitats query --compare-scenarios
 ```
 
-Run the stdio MCP server (point `CBC_SCOUT_DB` to your built SQLite graph):
+Run the stdio MCP server (point `BIRDSPOTTER_GRAPH_DB` to your built SQLite graph):
 
 ```sh
-CBC_SCOUT_DB=output/mnbl_graph.sqlite uv run cbc-scout-mcp
+BIRDSPOTTER_GRAPH_DB=output/mnbl_graph.sqlite uv run birdspotter-microhabitats-mcp
 ```
 
 ## Checks

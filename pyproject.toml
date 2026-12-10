@@ -1,7 +1,7 @@
 [project]
-name = "cbc-scout-graph"
+name = "birdspotter-microhabitats"
 version = "0.1.0"
-description = "Knowledge graph, MCP server, and KML scouting generator for Christmas Bird Count microhabitats"
+description = "Microhabitat knowledge graph, MCP server, and KML generator for birding and Christmas Bird Counts"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -13,8 +13,8 @@ dependencies = [
 ]
 
 [project.scripts]
-cbc-scout-graph = "cbc_scout_graph.cli:main"
-cbc-scout-mcp = "cbc_scout_graph.mcp_server:main"
+birdspotter-microhabitats = "birdspotter_microhabitats.cli:main"
+birdspotter-microhabitats-mcp = "birdspotter_microhabitats.mcp_server:main"
 
 [dependency-groups]
 dev = [

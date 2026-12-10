@@ -12,7 +12,7 @@ import numpy as np
 import numpy.typing as npt
 import tifffile
 
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.models import (
     AreaPolygon,
     MicrohabitatKind,
     PublicPolygon,

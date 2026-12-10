@@ -1,4 +1,4 @@
-# cbc-scout-graph
+# birdspotter-microhabitats
 
 ## Checks
 
@@ -11,8 +11,8 @@ uv run pytest
 
 ## Layout
 
-- Source: `src/cbc_scout_graph/`
-- Config: `config/` (`bloomington.toml`, `special_access_zones.json`)
+- Source: `src/birdspotter_microhabitats/`
+- Config: `config/` (`bloomington.example.toml`, `special_access_zones.json`; copy to gitignored `*.local.toml`)
 - Tests: `tests/`, files named `test_*.py`
 - Local-only data and outputs (gitignored): `audubon/`, `cache/`, `output/`
 

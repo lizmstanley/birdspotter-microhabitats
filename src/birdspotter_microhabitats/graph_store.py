@@ -6,7 +6,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.models import (
     AreaPolygon,
     MicrohabitatSpot,
     ScoredTarget,

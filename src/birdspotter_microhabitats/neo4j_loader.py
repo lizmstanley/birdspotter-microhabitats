@@ -8,7 +8,7 @@ from pathlib import Path
 
 from neo4j import GraphDatabase, ManagedTransaction
 
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.models import (
     AreaPolygon,
     MicrohabitatSpot,
     ScoredTarget,

@@ -9,7 +9,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from cbc_scout_graph.graph_store import (
+from birdspotter_microhabitats.graph_store import (
     compare_scenarios_graph,
     query_area_graph,
     query_outreach_graph,
@@ -21,14 +21,14 @@ DEFAULT_DB_PATH = Path("output/mnbl_graph.sqlite")
 
 
 def _resolve_db_path() -> Path:
-    env_val = os.environ.get("CBC_SCOUT_DB")
+    env_val = os.environ.get("BIRDSPOTTER_GRAPH_DB") or os.environ.get("CBC_SCOUT_DB")
     return Path(env_val).expanduser() if env_val else DEFAULT_DB_PATH
 
 
 def create_server(db_path: Path | None = None) -> MCPServer[Any]:
-    """Create an MCPServer bound to a local scouting graph SQLite file."""
+    """Create an MCPServer bound to a local microhabitat graph SQLite file."""
     target_db = db_path if db_path is not None else _resolve_db_path()
-    mcp: MCPServer[Any] = MCPServer("cbc-scout-graph")
+    mcp: MCPServer[Any] = MCPServer("birdspotter-microhabitats")
 
     @mcp.tool()
     def query_area_scouting(

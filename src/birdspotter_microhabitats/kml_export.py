@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.models import (
     AccessTier,
     AreaPolygon,
     MicrohabitatKind,

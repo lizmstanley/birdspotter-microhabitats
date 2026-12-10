@@ -6,7 +6,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from cbc_scout_graph.models import ScoutDataError
+from birdspotter_microhabitats.models import ScoutDataError
 
 
 @dataclass(frozen=True)

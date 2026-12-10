@@ -9,23 +9,23 @@ import os
 import sys
 from pathlib import Path
 
-from cbc_scout_graph.build import run_build
-from cbc_scout_graph.config import load_circle_config
-from cbc_scout_graph.graph_store import (
+from birdspotter_microhabitats.build import run_build
+from birdspotter_microhabitats.config import load_circle_config
+from birdspotter_microhabitats.graph_store import (
     compare_scenarios_graph,
     query_area_graph,
     query_outreach_graph,
     query_owls_graph,
     query_species_graph,
 )
-from cbc_scout_graph.mcp_server import create_server
+from birdspotter_microhabitats.mcp_server import create_server
 
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(
-        prog="cbc-scout-graph",
-        description="Build and query a CBC microhabitat scouting knowledge graph.",
+        prog="birdspotter-microhabitats",
+        description="Build and query a birding microhabitat scouting knowledge graph.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     b_parser.add_argument(
         "--neo4j-password",
         type=str,
-        default=os.environ.get("NEO4J_PASSWORD", "cbc-scout-dev"),
+        default=os.environ.get("NEO4J_PASSWORD", "birdspotter-dev"),
     )
 
     q_parser = sub.add_parser("query", help="Query the local SQLite scouting graph.")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cbc_scout_graph.models import SpeciesEcology
+from birdspotter_microhabitats.models import SpeciesEcology
 
 SPECIES_ECOLOGY: tuple[SpeciesEcology, ...] = (
     SpeciesEcology(

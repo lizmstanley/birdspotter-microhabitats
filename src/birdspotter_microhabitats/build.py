@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from cbc_scout_graph.config import CircleConfig
-from cbc_scout_graph.fetchers import (
+from birdspotter_microhabitats.config import CircleConfig
+from birdspotter_microhabitats.fetchers import (
     classify_access,
     fetch_dnr_springs,
     fetch_osm_microhabitats,
@@ -20,7 +20,7 @@ from cbc_scout_graph.fetchers import (
     load_known_landmark_tokens,
     load_special_access_zones,
 )
-from cbc_scout_graph.geo import (
+from birdspotter_microhabitats.geo import (
     PIXEL_SIZE_M,
     albers_to_lonlat,
     extract_connected_patches,
@@ -29,9 +29,9 @@ from cbc_scout_graph.geo import (
     load_areas,
     read_nlcd_grid,
 )
-from cbc_scout_graph.graph_store import build_sqlite_graph
-from cbc_scout_graph.kml_export import AUDUBON_CREDIT, export_kml_bundle
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.graph_store import build_sqlite_graph
+from birdspotter_microhabitats.kml_export import AUDUBON_CREDIT, export_kml_bundle
+from birdspotter_microhabitats.models import (
     AreaPolygon,
     MicrohabitatKind,
     MicrohabitatSpot,
@@ -41,8 +41,8 @@ from cbc_scout_graph.models import (
     SpeciesTier,
     WeatherScenario,
 )
-from cbc_scout_graph.neo4j_loader import export_neo4j_cypher, load_into_neo4j
-from cbc_scout_graph.scoring import compute_effort_adjusted_profiles, score_targets
+from birdspotter_microhabitats.neo4j_loader import export_neo4j_cypher, load_into_neo4j
+from birdspotter_microhabitats.scoring import compute_effort_adjusted_profiles, score_targets
 
 logger = logging.getLogger(__name__)
 

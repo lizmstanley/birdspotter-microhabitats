@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 from mcp_types import CallToolResult, TextContent
 
-from cbc_scout_graph.fetchers import _stitch_relation_outer_rings, classify_access
-from cbc_scout_graph.geo import albers_to_lonlat, compute_slope_aspect, lonlat_to_albers
-from cbc_scout_graph.graph_store import (
+from birdspotter_microhabitats.fetchers import _stitch_relation_outer_rings, classify_access
+from birdspotter_microhabitats.geo import albers_to_lonlat, compute_slope_aspect, lonlat_to_albers
+from birdspotter_microhabitats.graph_store import (
     build_sqlite_graph,
     compare_scenarios_graph,
     query_area_graph,
@@ -21,9 +21,9 @@ from cbc_scout_graph.graph_store import (
     query_owls_graph,
     query_species_graph,
 )
-from cbc_scout_graph.kml_export import KML_NS, export_kml_bundle
-from cbc_scout_graph.mcp_server import create_server
-from cbc_scout_graph.models import (
+from birdspotter_microhabitats.kml_export import KML_NS, export_kml_bundle
+from birdspotter_microhabitats.mcp_server import create_server
+from birdspotter_microhabitats.models import (
     AreaPolygon,
     EffortAdjustedProfileRow,
     MicrohabitatSpot,
@@ -32,8 +32,8 @@ from cbc_scout_graph.models import (
     SpecialAccessZone,
     WeatherScenario,
 )
-from cbc_scout_graph.neo4j_loader import export_neo4j_cypher
-from cbc_scout_graph.scoring import score_targets
+from birdspotter_microhabitats.neo4j_loader import export_neo4j_cypher
+from birdspotter_microhabitats.scoring import score_targets
 
 
 def _sample_fixtures() -> tuple[

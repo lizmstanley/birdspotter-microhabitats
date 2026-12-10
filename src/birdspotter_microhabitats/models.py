@@ -63,6 +63,16 @@ class EffortAdjustedProfileRow(TypedDict):
 
 
 @dataclass(frozen=True)
+class AudubonCircleInfo:
+    code: str
+    name: str
+    state: str
+    lat: float
+    lon: float
+    count_date: str | None = None
+
+
+@dataclass(frozen=True)
 class AreaPolygon:
     area: str
     name: str

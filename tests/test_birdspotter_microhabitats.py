@@ -12,7 +12,12 @@ import pytest
 from mcp_types import CallToolResult, TextContent
 
 from birdspotter_microhabitats.fetchers import _stitch_relation_outer_rings, classify_access
-from birdspotter_microhabitats.geo import albers_to_lonlat, compute_slope_aspect, lonlat_to_albers
+from birdspotter_microhabitats.geo import (
+    albers_to_lonlat,
+    build_default_circle_areas,
+    compute_slope_aspect,
+    lonlat_to_albers,
+)
 from birdspotter_microhabitats.graph_store import (
     build_sqlite_graph,
     compare_scenarios_graph,
@@ -29,11 +34,17 @@ from birdspotter_microhabitats.models import (
     MicrohabitatSpot,
     PublicPolygon,
     ScoredTarget,
+    ScoutDataError,
     SpecialAccessZone,
     WeatherScenario,
 )
 from birdspotter_microhabitats.neo4j_loader import export_neo4j_cypher
-from birdspotter_microhabitats.scoring import score_targets
+from birdspotter_microhabitats.public_sources import (
+    bbox_in_conus,
+    bbox_overlaps_minnesota,
+    lookup_audubon_circle,
+)
+from birdspotter_microhabitats.scoring import build_ecological_baseline_profiles, score_targets
 
 
 def _sample_fixtures() -> tuple[
@@ -366,3 +377,45 @@ def test_graph_queries_cypher_kml_and_mcp_server(tmp_path: Path) -> None:
     assert isinstance(first_block, TextContent)
     payload = json.loads(first_block.text)
     assert payload["spot_count"] == 2
+
+
+def test_default_circle_quadrants_and_regional_bounds() -> None:
+    quads = build_default_circle_areas(44.8127, -93.2199, radius_miles=7.5)
+    assert [q.area for q in quads] == ["1", "2", "3", "4"]
+    for q in quads:
+        assert q.ring[0] == q.ring[-1]
+        assert q.min_lat < 44.95 and q.max_lat > 44.68
+
+    assert bbox_overlaps_minnesota((-93.4, 44.7, -93.0, 44.9))
+    assert not bbox_overlaps_minnesota((-87.8, 41.7, -87.5, 42.0))
+    assert bbox_in_conus((-87.8, 41.7, -87.5, 42.0))
+    assert not bbox_in_conus((-150.0, 61.0, -149.5, 61.3))
+
+
+def test_lookup_audubon_circle_and_baseline_scoring(tmp_path: Path) -> None:
+    sample_list = [
+        {
+            "abbreviation": "MNBL",
+            "circleName": "Bloomington",
+            "stateProvinceId": "MN",
+            "position": {"latitude": 44.8127, "longitude": -93.2199},
+            "countDate": "2026-12-19",
+        }
+    ]
+    (tmp_path / "audubon_circles.json").write_text(json.dumps(sample_list), encoding="utf-8")
+
+    found = lookup_audubon_circle("mnbl", tmp_path)
+    assert found.code == "MNBL"
+    assert found.state == "MN"
+    assert found.count_date == "2026-12-19"
+
+    with pytest.raises(ScoutDataError):
+        lookup_audubon_circle("ZZZZ", tmp_path)
+
+    baseline = build_ecological_baseline_profiles()
+    scen = WeatherScenario("live_forecast", "Live Forecast", 33.0, 0.5, 0.0)
+    scored = score_targets(
+        baseline, scen, frozenset({"unusual_target", "owl_guide"}), require_circle_history=False
+    )
+    assert len(scored) >= 20
+    assert any(t.weather_fit != "weather-neutral" for t in scored)

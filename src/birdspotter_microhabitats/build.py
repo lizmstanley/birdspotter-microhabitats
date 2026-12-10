@@ -23,6 +23,8 @@ from birdspotter_microhabitats.fetchers import (
 from birdspotter_microhabitats.geo import (
     PIXEL_SIZE_M,
     albers_to_lonlat,
+    areas_to_geojson,
+    build_default_circle_areas,
     extract_connected_patches,
     extract_terrain_south_bluffs,
     label_area_grid,
@@ -32,6 +34,7 @@ from birdspotter_microhabitats.geo import (
 from birdspotter_microhabitats.graph_store import build_sqlite_graph
 from birdspotter_microhabitats.kml_export import AUDUBON_CREDIT, export_kml_bundle
 from birdspotter_microhabitats.models import (
+    AccessTier,
     AreaPolygon,
     MicrohabitatKind,
     MicrohabitatSpot,
@@ -42,9 +45,37 @@ from birdspotter_microhabitats.models import (
     WeatherScenario,
 )
 from birdspotter_microhabitats.neo4j_loader import export_neo4j_cypher, load_into_neo4j
+from birdspotter_microhabitats.public_sources import (
+    bbox_overlaps_minnesota,
+    fetch_live_weather_forecast,
+    fetch_nlcd_geotiff,
+)
 from birdspotter_microhabitats.scoring import compute_effort_adjusted_profiles, score_targets
 
 logger = logging.getLogger(__name__)
+
+HABITAT_LABELS: dict[MicrohabitatKind, str] = {
+    "groundwater_seep": "Groundwater Spring / Seep",
+    "south_facing_wooded_bluff": "South-Facing Wooded Bluff",
+    "conifer_grove": "Conifer / Mixed Forest Grove",
+    "conifer_cemetery_roost": "Cemetery Roost / Fruit Trees",
+    "warm_water_outflow": "Warm-Water Outflow",
+    "landfill_gull_staging": "Landfill / Gull Staging",
+    "emergent_wetland": "Emergent Wetland / Fen",
+    "woody_wetland": "Woody Wetland / Floodplain",
+    "open_grass_brush_edge": "Open Grass / Brush / Ag Edge",
+    "deciduous_bluff_woods": "Deciduous Bluff Woods",
+    "open_water_pocket": "Open Water Pocket",
+    "urban_feeder_edge": "Urban / Feeder Edge",
+}
+
+ACCESS_LABELS: dict[AccessTier, str] = {
+    "public_park_or_trail": "Public Park / Trail",
+    "public_cemetery": "Public Cemetery",
+    "special_access_coordinated": "Special Access (Coordinated)",
+    "roadside_check": "Roadside / Overlook",
+    "private_outreach_candidate": "Private Land (Outreach)",
+}
 
 
 def _load_live_scenario(path: Path | None) -> WeatherScenario:
@@ -109,24 +140,27 @@ def _extract_nlcd_spots_and_stats(
         "open_grass_ag_scrub_acres": (52, 71, 81, 82),
         "open_water_acres": (11,),
     }
+    area_codes = tuple(a.area for a in areas)
     area_stats: dict[str, dict[str, float]] = {}
-    for area in areas:
-        a_vals = values[area_grid == int(area.area)]
+    for idx, area in enumerate(areas):
+        a_vals = values[area_grid == (idx + 1)]
         stats: dict[str, float] = {"total_acres": round(float(len(a_vals)) * pixel_acres, 1)}
         for label, codes in class_groups.items():
             stats[label] = round(int(np.isin(a_vals, codes).sum()) * pixel_acres, 1)
         area_stats[area.area] = stats
 
     patch_specs: tuple[tuple[MicrohabitatKind, tuple[int, ...], int, str], ...] = (
-        ("conifer_grove", (42, 43), 8, "NLCD 2025 Evergreen/Mixed Forest cluster"),
-        ("emergent_wetland", (95,), 14, "NLCD 2025 Emergent Herbaceous Wetland patch"),
-        ("open_grass_brush_edge", (52, 71, 81, 82), 50, "NLCD 2025 Open Grassland/Scrub/Crop"),
+        ("conifer_grove", (42, 43), 8, "NLCD Evergreen/Mixed Forest cluster"),
+        ("emergent_wetland", (95,), 14, "NLCD Emergent Herbaceous Wetland patch"),
+        ("open_grass_brush_edge", (52, 71, 81, 82), 50, "NLCD Open Grassland/Scrub/Crop"),
     )
 
     spots: list[MicrohabitatSpot] = []
     for micro, codes, min_px, desc in patch_specs:
         mask = (area_grid > 0) & np.isin(values, codes)
-        patches = extract_connected_patches(mask, area_grid, lons, lats, min_px, pixel_acres)
+        patches = extract_connected_patches(
+            mask, area_grid, lons, lats, min_px, pixel_acres, area_codes=area_codes
+        )
         for idx, (aid, c_lat, c_lon, acres, _, _) in enumerate(patches):
             access_tier, access_note = classify_access(
                 c_lat, c_lon, aid, micro, public_polys, trail_lats, trail_lons, special_zones
@@ -241,9 +275,59 @@ def _outreach_pitch(micro: MicrohabitatKind) -> str:
     return pitches.get(micro, "Potential winter microhabitat or feeder recruitment")
 
 
+def _weather_summary_for_microhabitat(
+    micro: MicrohabitatKind,
+    scenario: WeatherScenario,
+    matched_targets: list[ScoredTarget],
+) -> str:
+    is_mild = scenario.mean_temp_f >= 24.0
+    is_open = scenario.lakes_frozen_share <= 0.4
+    is_low_snow = scenario.snow_depth_in <= 2.5
+
+    boosted = [t.species for t in matched_targets if t.weather_fit != "weather-neutral"][:3]
+    boost_txt = f" Weather-favored here: {', '.join(boosted)}." if boosted else ""
+
+    if micro in {"groundwater_seep", "warm_water_outflow", "open_water_pocket"}:
+        if not is_open:
+            return (
+                "Cold freeze concentrates open-water and seep birds into unfrozen pockets here."
+                + boost_txt
+            )
+        return (
+            "Mild, open-water conditions allow lingering waterfowl and seep specialists to stay."
+            + boost_txt
+        )
+    if micro == "south_facing_wooded_bluff":
+        if not is_mild:
+            return (
+                "Cold weather makes sun-warmed, wind-sheltered south-facing bluffs prime refuges."
+                + boost_txt
+            )
+        return (
+            "Sheltered south-facing slope holds lingering berry-eaters and roosting birds."
+            + boost_txt
+        )
+    if micro in {"open_grass_brush_edge", "emergent_wetland"}:
+        if is_low_snow:
+            return (
+                "Low snow cover keeps grass seedheads and marsh margins open for hunting/foraging."
+                + boost_txt
+            )
+        return (
+            "Deep snow pushes open-country flocks onto plowed roadsides, manure spreads, and edges."
+            + boost_txt
+        )
+    if micro in {"conifer_grove", "conifer_cemetery_roost"}:
+        return (
+            "Dense evergreens provide windbreak shelter and daytime roosts regardless of snow."
+            + boost_txt
+        )
+    return f"Conditioned on {scenario.label}.{boost_txt}"
+
+
 def _write_map_preview_html(
     out_path: Path,
-    areas_geojson_path: Path,
+    areas_raw: str,
     spots_geojson: dict[str, object],
     circle_name: str,
     center_lon: float,
@@ -251,7 +335,6 @@ def _write_map_preview_html(
     live_label: str,
     cold_label: str,
 ) -> None:
-    areas_raw = areas_geojson_path.read_text(encoding="utf-8")
     spots_raw = json.dumps(spots_geojson)
     template_path = Path(__file__).parent / "templates" / "map_preview.html"
     template = template_path.read_text(encoding="utf-8")
@@ -539,6 +622,144 @@ def _write_owl_guide_md(
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def _write_circle_guide_md(
+    out_path: Path,
+    cfg: CircleConfig,
+    areas: tuple[AreaPolygon, ...],
+    area_nlcd_stats: dict[str, dict[str, float]],
+    spots: list[MicrohabitatSpot],
+    live_scenario: WeatherScenario,
+    cold_scenario: WeatherScenario,
+    live_standard: list[ScoredTarget],
+    cold_standard: list[ScoredTarget],
+    owl_targets: list[ScoredTarget],
+    used_audubon_history: bool,
+) -> None:
+    public_spots = [s for s in spots if s.access_tier != "private_outreach_candidate"]
+    totals: dict[str, float] = defaultdict(float)
+    for stats in area_nlcd_stats.values():
+        for k, v in stats.items():
+            totals[k] += v
+
+    lines: list[str] = [
+        f"# {cfg.circle_name} ({cfg.circle_code}) - Microhabitat & Scouting Guide",
+        "",
+        f"- **Center:** `{cfg.lat:.4f}, {cfg.lon:.4f}` (15-mile diameter circle)",
+    ]
+    if cfg.count_date:
+        lines.append(f"- **Audubon Count Date:** {cfg.count_date}")
+    lines.extend(
+        [
+            f"- **Active Weather Forecast:** {live_scenario.label}",
+            (
+                "- **Species Scoring Basis:** "
+                + (
+                    "Effort-controlled regional Audubon CBC history (circle-recorded species only)."
+                    if used_audubon_history
+                    else (
+                        "Habitat and weather ecological baseline "
+                        "(add local Audubon CBC CSVs via --audubon-dir for historical odds ratios)."
+                    )
+                )
+            ),
+            "",
+        ]
+    )
+
+    if totals.get("total_acres", 0.0) > 0:
+        lines.extend(
+            [
+                "## Circle Habitat Mix (30m Annual NLCD)",
+                (
+                    f"- Conifer / mixed forest: **{totals['conifer_mixed_acres']:.0f} ac** | "
+                    f"Deciduous: **{totals['deciduous_acres']:.0f} ac** | "
+                    f"Woody wetland: **{totals['woody_wetland_acres']:.0f} ac**"
+                ),
+                (
+                    f"- Emergent wetland: **{totals['emergent_wetland_acres']:.0f} ac** | "
+                    f"Open grass / scrub / ag: **{totals['open_grass_ag_scrub_acres']:.0f} ac** | "
+                    f"Open water: **{totals['open_water_acres']:.0f} ac**"
+                ),
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "## What to Look For Under the Forecast",
+            f"Conditioned on **{live_scenario.label}**:",
+            "",
+            "| Target Species | Weather Influence | Microhabitats | Field Tactic |",
+            "|---|---|---|---|",
+        ]
+    )
+    for tgt in live_standard[:14]:
+        hab_txt = ", ".join(HABITAT_LABELS.get(m, m) for m in tgt.microhabitats)
+        lines.append(f"| **{tgt.species}** | {tgt.weather_fit} | {hab_txt} | {tgt.tactic} |")
+
+    lines.extend(
+        [
+            "",
+            f"## If Conditions Turn Cold / Snowy ({cold_scenario.label})",
+        ]
+    )
+    for tgt in cold_standard[:6]:
+        hab_txt = ", ".join(HABITAT_LABELS.get(m, m) for m in tgt.microhabitats)
+        lines.append(f"- **{tgt.species}** ({tgt.weather_fit}): check {hab_txt}. {tgt.tactic}.")
+
+    lines.extend(["", "## Top Accessible Microhabitats by Type", ""])
+    by_micro: dict[MicrohabitatKind, list[MicrohabitatSpot]] = defaultdict(list)
+    for spot in public_spots:
+        by_micro[spot.microhabitat].append(spot)
+
+    micro_order: tuple[MicrohabitatKind, ...] = (
+        "groundwater_seep",
+        "south_facing_wooded_bluff",
+        "warm_water_outflow",
+        "conifer_cemetery_roost",
+        "conifer_grove",
+        "emergent_wetland",
+        "open_grass_brush_edge",
+        "landfill_gull_staging",
+    )
+    for micro in micro_order:
+        items = by_micro.get(micro, [])
+        if not items:
+            continue
+        matched = [t for t in live_standard + owl_targets if micro in t.microhabitats]
+        summary = _weather_summary_for_microhabitat(micro, live_scenario, matched)
+        lines.append(f"### {HABITAT_LABELS.get(micro, micro)} ({len(items)} accessible spots)")
+        lines.append(f"*{summary}*")
+        for s in _pick_diverse_spots(items, limit=6):
+            acc_lbl = ACCESS_LABELS.get(s.access_tier, s.access_tier)
+            lines.append(
+                f"- **Area {s.area} - {s.name}** (`{s.lat:.5f}, {s.lon:.5f}`, {acc_lbl}): "
+                f"{s.detail}. {s.access_note}."
+            )
+        lines.append("")
+
+    if owl_targets:
+        lines.extend(["## Winter Owl Quick Reference", ""])
+        for owl in owl_targets:
+            hab_txt = ", ".join(HABITAT_LABELS.get(m, m) for m in owl.microhabitats)
+            lines.append(
+                f"- **{owl.species}** ({owl.owl_window or 'Dawn / dusk'}): {hab_txt}. {owl.tactic}."
+            )
+        lines.append("")
+
+    lines.extend(
+        [
+            f"*(Mapped {len(public_spots)} accessible spots and "
+            f"{len(spots) - len(public_spots)} private-outreach candidates across "
+            f"{len(areas)} areas.)*",
+            "",
+            f"> {AUDUBON_CREDIT}",
+            "",
+        ]
+    )
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def run_build(
     cfg: CircleConfig,
     neo4j_uri: str | None = None,
@@ -551,7 +772,14 @@ def run_build(
     cache_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    areas, exclusion = load_areas(cfg.paths.areas_geojson)
+    if cfg.paths.areas_geojson is not None and cfg.paths.areas_geojson.exists():
+        areas, exclusion = load_areas(cfg.paths.areas_geojson)
+        areas_raw_json = cfg.paths.areas_geojson.read_text(encoding="utf-8")
+    else:
+        areas = build_default_circle_areas(cfg.lat, cfg.lon)
+        exclusion = None
+        areas_raw_json = json.dumps(areas_to_geojson(areas, exclusion))
+
     known_tokens = load_known_landmark_tokens(cfg.paths.area_reference_md)
     special_zones = load_special_access_zones(cfg.paths.special_access_json)
     area_cities = _parse_area_cities(cfg.paths.area_reference_md)
@@ -562,20 +790,37 @@ def run_build(
         max(a.max_lat for a in areas),
     )
 
-    public_polys, trail_lats, trail_lons = fetch_osm_public_access(cache_dir, bbox)
-    dem_path = fetch_usgs_3dep_dem(cache_dir, bbox, width=900, height=900)
-
-    dnr_spots = fetch_dnr_springs(
-        cache_dir,
-        bbox,
-        areas,
-        exclusion,
-        known_tokens,
-        public_polys,
-        trail_lats,
-        trail_lons,
-        special_zones,
+    public_polys, trail_lats, trail_lons = fetch_osm_public_access(
+        cache_dir, bbox, circle_code=cfg.circle_code
     )
+    dem_path = fetch_usgs_3dep_dem(
+        cache_dir, bbox, width=900, height=900, circle_code=cfg.circle_code
+    )
+    nlcd_path = (
+        cfg.paths.nlcd_tiff
+        if cfg.paths.nlcd_tiff is not None and cfg.paths.nlcd_tiff.exists()
+        else fetch_nlcd_geotiff(cache_dir, cfg.circle_code, bbox)
+    )
+
+    dnr_spots: list[MicrohabitatSpot] = []
+    if bbox_overlaps_minnesota(bbox):
+        dnr_spots = fetch_dnr_springs(
+            cache_dir,
+            bbox,
+            areas,
+            exclusion,
+            known_tokens,
+            public_polys,
+            trail_lats,
+            trail_lons,
+            special_zones,
+            circle_code=cfg.circle_code,
+        )
+    else:
+        logger.info(
+            "Circle %s is outside Minnesota; skipping MN DNR springs layer", cfg.circle_code
+        )
+
     osm_spots = fetch_osm_microhabitats(
         cache_dir,
         bbox,
@@ -586,16 +831,15 @@ def run_build(
         trail_lats,
         trail_lons,
         special_zones,
+        circle_code=cfg.circle_code,
     )
     area_nlcd_stats, nlcd_spots = _extract_nlcd_spots_and_stats(
-        cfg.paths.nlcd_tiff, areas, exclusion, public_polys, trail_lats, trail_lons, special_zones
+        nlcd_path, areas, exclusion, public_polys, trail_lats, trail_lons, special_zones
     )
 
     terrain_spots: list[MicrohabitatSpot] = []
-    if dem_path is not None and cfg.paths.nlcd_tiff is not None and cfg.paths.nlcd_tiff.exists():
-        raw_bluffs = extract_terrain_south_bluffs(
-            dem_path, bbox, cfg.paths.nlcd_tiff, areas, exclusion
-        )
+    if dem_path is not None and nlcd_path is not None and nlcd_path.exists():
+        raw_bluffs = extract_terrain_south_bluffs(dem_path, bbox, nlcd_path, areas, exclusion)
         for idx, (aid, lat, lon, acres, slope_deg, aspect_deg, micro) in enumerate(raw_bluffs):
             access_tier, access_note = classify_access(
                 lat, lon, aid, micro, public_polys, trail_lats, trail_lons, special_zones
@@ -625,9 +869,26 @@ def run_build(
             )
 
     all_spots = _deduplicate_spots([*dnr_spots, *terrain_spots, *osm_spots, *nlcd_spots])
-    profiles = compute_effort_adjusted_profiles(cfg, cache_dir / "effort_adjusted_profiles.json")
+    code_lower = cfg.circle_code.lower()
+    legacy_prof = cache_dir / "effort_adjusted_profiles.json"
+    prof_cache = (
+        legacy_prof
+        if cfg.circle_code.upper() == "MNBL" and legacy_prof.exists()
+        else cache_dir / f"effort_adjusted_profiles_{code_lower}.json"
+    )
+    used_audubon_history = prof_cache.exists() or (
+        cfg.paths.audubon_dir is not None and cfg.paths.audubon_dir.exists()
+    )
+    profiles = compute_effort_adjusted_profiles(cfg, prof_cache)
 
-    live_scenario = _load_live_scenario(cfg.paths.forecast_json)
+    live_scenario: WeatherScenario | None = None
+    if cfg.use_live_weather or cfg.paths.forecast_json is None:
+        live_scenario = fetch_live_weather_forecast(
+            cache_dir, cfg.circle_code, cfg.lat, cfg.lon, cfg.count_date
+        )
+    if live_scenario is None:
+        live_scenario = _load_live_scenario(cfg.paths.forecast_json)
+
     cold_scenario = WeatherScenario(
         id="cold_deep_snow",
         label="Contrast Cold / Deep Snow (5 F, 8.0 in snow, 100% lakes frozen)",
@@ -642,11 +903,12 @@ def run_build(
         if cfg.include_boreal
         else frozenset({"unusual_target", "owl_guide"})
     )
+    require_hist = cfg.require_circle_history and used_audubon_history
     live_all = score_targets(
-        profiles, live_scenario, active_tiers, require_circle_history=cfg.require_circle_history
+        profiles, live_scenario, active_tiers, require_circle_history=require_hist
     )
     cold_all = score_targets(
-        profiles, cold_scenario, active_tiers, require_circle_history=cfg.require_circle_history
+        profiles, cold_scenario, active_tiers, require_circle_history=require_hist
     )
     targets_by_scenario = {live_scenario.id: live_all, cold_scenario.id: cold_all}
 
@@ -654,7 +916,6 @@ def run_build(
     cold_standard = [t for t in cold_all if t.tier == "unusual_target"]
     owl_targets = [t for t in live_all if t.tier == "owl_guide"]
 
-    code_lower = cfg.circle_code.lower()
     build_sqlite_graph(
         out_dir / f"{code_lower}_graph.sqlite",
         areas,
@@ -684,34 +945,70 @@ def run_build(
             if micro in t.microhabitats
         ][:limit]
 
-    features: list[dict[str, object]] = [
-        {
-            "type": "Feature",
-            "geometry": {"type": "Point", "coordinates": [s.lon, s.lat]},
-            "properties": {
-                "id": s.spot_id,
-                "area": s.area,
-                "microhabitat": s.microhabitat,
-                "name": s.name,
-                "source": s.source,
-                "acres": s.acres,
-                "slope_deg": s.slope_deg,
-                "aspect_deg": s.aspect_deg,
-                "access_tier": s.access_tier,
-                "access_note": s.access_note,
-                "is_known_landmark": s.is_known_landmark,
-                "detail": s.detail,
-                "dec19_mild_targets": _fmt(live_standard, s.microhabitat),
-                "cold_snow_targets": _fmt(cold_standard, s.microhabitat),
-                "owl_targets": _fmt(owl_targets, s.microhabitat, limit=5),
-            },
-        }
-        for s in all_spots
-    ]
-    spots_geojson: dict[str, object] = {"type": "FeatureCollection", "features": features}
-    (out_dir / f"{code_lower}_microhabitats.geojson").write_text(
-        json.dumps(spots_geojson, indent=2), encoding="utf-8"
-    )
+    def _structured_targets(micro: MicrohabitatKind) -> list[dict[str, str]]:
+        matched_std = [t for t in live_standard if micro in t.microhabitats][:5]
+        matched_owls = [t for t in owl_targets if micro in t.microhabitats][:3]
+        return [
+            {
+                "species": t.species,
+                "tier": t.tier,
+                "weather_fit": t.weather_fit,
+                "effort_fit": t.effort_fit,
+                "tactic": t.tactic,
+                "owl_window": t.owl_window,
+            }
+            for t in [*matched_std, *matched_owls]
+        ]
+
+    features: list[dict[str, object]] = []
+    for s in all_spots:
+        matched_all = [
+            t for t in [*live_standard, *owl_targets] if s.microhabitat in t.microhabitats
+        ]
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [s.lon, s.lat]},
+                "properties": {
+                    "id": s.spot_id,
+                    "area": s.area,
+                    "microhabitat": s.microhabitat,
+                    "habitat_label": HABITAT_LABELS.get(
+                        s.microhabitat, s.microhabitat.replace("_", " ")
+                    ),
+                    "name": s.name,
+                    "source": s.source,
+                    "acres": s.acres,
+                    "slope_deg": s.slope_deg,
+                    "aspect_deg": s.aspect_deg,
+                    "access_tier": s.access_tier,
+                    "access_label": ACCESS_LABELS.get(s.access_tier, s.access_tier),
+                    "access_note": s.access_note,
+                    "is_known_landmark": s.is_known_landmark,
+                    "detail": s.detail,
+                    "forecast_label": live_scenario.label,
+                    "weather_summary": _weather_summary_for_microhabitat(
+                        s.microhabitat, live_scenario, matched_all
+                    ),
+                    "targets": _structured_targets(s.microhabitat),
+                    "dec19_mild_targets": _fmt(live_standard, s.microhabitat),
+                    "cold_snow_targets": _fmt(cold_standard, s.microhabitat),
+                    "owl_targets": _fmt(owl_targets, s.microhabitat, limit=5),
+                },
+            }
+        )
+    spots_geojson: dict[str, object] = {
+        "type": "FeatureCollection",
+        "metadata": {
+            "circle_code": cfg.circle_code,
+            "circle_name": cfg.circle_name,
+            "forecast_label": live_scenario.label,
+            "attribution": AUDUBON_CREDIT,
+        },
+        "features": features,
+    }
+    geojson_path = out_dir / f"{code_lower}_microhabitats.geojson"
+    geojson_path.write_text(json.dumps(spots_geojson, indent=2), encoding="utf-8")
 
     kml_stats = export_kml_bundle(
         out_dir / "kml",
@@ -725,13 +1022,27 @@ def run_build(
     )
     _write_map_preview_html(
         out_dir / "map_preview.html",
-        cfg.paths.areas_geojson,
+        areas_raw_json,
         spots_geojson,
         cfg.circle_name,
         cfg.lon,
         cfg.lat,
         live_scenario.label,
         cold_scenario.label,
+    )
+    circle_guide_path = out_dir / f"{code_lower}_circle_guide.md"
+    _write_circle_guide_md(
+        circle_guide_path,
+        cfg,
+        areas,
+        area_nlcd_stats,
+        all_spots,
+        live_scenario,
+        cold_scenario,
+        live_standard,
+        cold_standard,
+        owl_targets,
+        used_audubon_history=used_audubon_history,
     )
     _write_area_scouting_pointers_md(
         out_dir / "area_scouting_pointers.md",
@@ -758,9 +1069,13 @@ def run_build(
 
     return {
         "circle": cfg.circle_code,
+        "circle_name": cfg.circle_name,
+        "weather_scenario": live_scenario.label,
         "species_in_graph": len(live_all),
         "total_spots": len(all_spots),
         "by_source": dict(Counter(s.source for s in all_spots)),
         "by_access_tier": dict(Counter(s.access_tier for s in all_spots)),
         "kml": kml_stats,
+        "circle_guide": str(circle_guide_path),
+        "microhabitats_geojson": str(geojson_path),
     }

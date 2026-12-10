@@ -79,11 +79,18 @@ def fetch_json_cached(
     return parsed
 
 
+def _cache_file(cache_dir: Path, circle_code: str, legacy_name: str, templated_name: str) -> Path:
+    if circle_code.upper() == "MNBL" and (cache_dir / legacy_name).exists():
+        return cache_dir / legacy_name
+    return cache_dir / templated_name.format(code=circle_code.lower())
+
+
 def fetch_usgs_3dep_dem(
     cache_dir: Path,
     bbox: tuple[float, float, float, float],
     width: int = 900,
     height: int = 900,
+    circle_code: str = "MNBL",
 ) -> Path | None:
     """Fetch a 32-bit float GeoTIFF elevation grid from USGS 3DEP ImageServer."""
     min_lon, min_lat, max_lon, max_lat = bbox
@@ -103,7 +110,12 @@ def fetch_usgs_3dep_dem(
         "https://elevation.nationalmap.gov/arcgis/rest/services/"
         f"3DEPElevation/ImageServer/exportImage?{params}"
     )
-    cache_path = cache_dir / f"usgs_3dep_{width}x{height}.tif"
+    cache_path = _cache_file(
+        cache_dir,
+        circle_code,
+        f"usgs_3dep_{width}x{height}.tif",
+        f"usgs_3dep_{{code}}_{width}x{height}.tif",
+    )
     raw = fetch_bytes_cached(cache_path, url)
     if raw is None:
         logger.warning("USGS 3DEP DEM unavailable; skipping terrain aspect layer.")
@@ -161,6 +173,7 @@ def _stitch_relation_outer_rings(
 def fetch_osm_public_access(
     cache_dir: Path,
     bbox: tuple[float, float, float, float],
+    circle_code: str = "MNBL",
 ) -> tuple[tuple[PublicPolygon, ...], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """Fetch OSM public parks/reserves/protected areas and public trail sample points."""
     min_lon, min_lat, max_lon, max_lat = bbox
@@ -179,9 +192,8 @@ def fetch_osm_public_access(
         "https://overpass-api.de/api/interpreter",
     )
 
-    def _run_overpass(cache_name: str, q: str) -> list[object]:
+    def _run_overpass(cpath: Path, q: str) -> list[object]:
         body = urllib.parse.urlencode({"data": q}).encode("utf-8")
-        cpath = cache_dir / cache_name
         for ov_url in overpass_urls:
             res = fetch_json_cached(cpath, ov_url, data=body)
             elems = res.get("elements") if res is not None else None
@@ -189,8 +201,13 @@ def fetch_osm_public_access(
                 return list(elems)
         return []
 
-    elements = _run_overpass("osm_public_access.json", way_query)
-    rel_cache = cache_dir / "osm_public_relations.json"
+    pub_cache = _cache_file(
+        cache_dir, circle_code, "osm_public_access.json", "osm_public_access_{code}.json"
+    )
+    elements = _run_overpass(pub_cache, way_query)
+    rel_cache = _cache_file(
+        cache_dir, circle_code, "osm_public_relations.json", "osm_public_relations_{code}.json"
+    )
     if rel_cache.exists():
         with rel_cache.open(encoding="utf-8") as f:
             rel_data = json.load(f)
@@ -404,6 +421,7 @@ def fetch_dnr_springs(
     trail_lats: npt.NDArray[np.float64],
     trail_lons: npt.NDArray[np.float64],
     special_zones: tuple[SpecialAccessZone, ...] = (),
+    circle_code: str = "MNBL",
 ) -> list[MicrohabitatSpot]:
     """Load MN DNR Spring Inventory points inside the circle and tag access."""
     min_lon, min_lat, max_lon, max_lat = bbox
@@ -423,7 +441,10 @@ def fetch_dnr_springs(
         "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_dnr/"
         f"env_mn_springs_inventory/FeatureServer/0/query?{params}"
     )
-    payload = fetch_json_cached(cache_dir / "dnr_springs_mnbl.json", url)
+    cache_path = _cache_file(
+        cache_dir, circle_code, "dnr_springs_mnbl.json", "dnr_springs_{code}.json"
+    )
+    payload = fetch_json_cached(cache_path, url)
     if payload is None:
         return []
     raw_feats = payload.get("features")
@@ -496,6 +517,7 @@ def fetch_osm_microhabitats(
     trail_lats: npt.NDArray[np.float64],
     trail_lons: npt.NDArray[np.float64],
     special_zones: tuple[SpecialAccessZone, ...] = (),
+    circle_code: str = "MNBL",
 ) -> list[MicrohabitatSpot]:
     """Load OSM springs, fens/marshes, cemeteries, conifer groves, outflows, and landfills."""
     min_lon, min_lat, max_lon, max_lat = bbox
@@ -518,9 +540,12 @@ def fetch_osm_microhabitats(
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         "https://overpass-api.de/api/interpreter",
     )
+    cache_path = _cache_file(
+        cache_dir, circle_code, "osm_mnbl.json", "osm_microhabitats_{code}.json"
+    )
     payload: dict[str, object] | None = None
     for ov_url in overpass_urls:
-        payload = fetch_json_cached(cache_dir / "osm_mnbl.json", ov_url, data=body)
+        payload = fetch_json_cached(cache_path, ov_url, data=body)
         if payload is not None:
             break
     if payload is None:

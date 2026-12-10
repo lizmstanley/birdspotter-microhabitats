@@ -16,16 +16,33 @@ Bloomington, MN (Audubon CBC circle `MNBL`) is included as the first configured 
   - `output/kml/<region>-private-outreach.kml`: separate coordinator-only KML for landowner permission or feeder recruitment.
 - **Interactive MapLibre preview and guides:** `output/map_preview.html`, `output/area_scouting_pointers.md`, `output/<region>_owl_guide.md`, and `output/private_land_outreach.md`.
 
-## Setup
+## Quick Start (Any CBC Circle by ID)
+
+Run a full microhabitat build and guide directly from an Audubon CBC circle code (no config file required):
 
 ```sh
 uv sync
+uv run birdspotter-microhabitats build --circle MNBL
+```
+
+That looks up the circle's coordinates and count date, fetches public GIS layers appropriate for the location (MRLC Annual NLCD 30m land cover in CONUS, USGS 3DEP terrain slope/aspect, OpenStreetMap parks/trails/habitats, and MN DNR springs when inside Minnesota), pulls the live Open-Meteo weather forecast for that circle, and writes:
+
+- `output/mnbl/mnbl_circle_guide.md`: unified guide covering what to look for, where, and under what weather conditions
+- `output/mnbl/mnbl_microhabitats.geojson`: enriched point layer ready to import into CBC Circle Manager (`birdspotter`)
+- `output/mnbl/kml/`: full-circle and per-area KML 2.2 files (public + special-access + roadside only) plus a separate private-outreach KML
+- `output/mnbl/map_preview.html` and `output/mnbl/mnbl_graph.sqlite`
+
+Pass `--areas path/to/areas.geojson` to group by your count areas and `--audubon-dir path/to/CBC_Data_Request` to add effort-controlled regional CBC historical odds ratios.
+
+## Custom Config Setup
+
+```sh
 cp config/bloomington.example.toml config/bloomington.local.toml
 ```
 
 Edit `config/bloomington.local.toml` (gitignored) to point to your local area polygons, NLCD GeoTIFF, optional forecast JSON, and regional species history (for example an Audubon CBC download).
 
-### Build locally
+### Build from config
 
 ```sh
 uv run birdspotter-microhabitats build --config config/bloomington.local.toml

@@ -131,6 +131,53 @@ def _controlled_odds_ratio(
     return round(math.exp(coef), 2)
 
 
+def build_ecological_baseline_profiles() -> dict[str, EffortAdjustedProfileRow]:
+    """Build weather- and habitat-informed fallback profiles when no Audubon CSVs are supplied."""
+    profiles: dict[str, EffortAdjustedProfileRow] = {}
+    for eco in SPECIES_ECOLOGY:
+        micros = set(eco.microhabitats)
+        is_water = bool(
+            micros
+            & {"warm_water_outflow", "open_water_pocket", "groundwater_seep", "emergent_wetland"}
+        )
+        is_open = bool(micros & {"open_grass_brush_edge", "emergent_wetland"})
+        is_boreal = eco.tier == "boreal_irruptive"
+        is_owl = eco.tier == "owl_guide"
+
+        mild_or = 0.65 if is_boreal else (1.7 if is_water else 1.25)
+        water_or = 1.8 if is_water else 1.0
+        snow_or = 0.65 if is_boreal else (1.7 if is_open else 1.2)
+        noct_or = 2.5 if is_owl else 1.0
+        foot_or = (
+            1.6 if "south_facing_wooded_bluff" in micros or "groundwater_seep" in micros else 1.0
+        )
+        feed_or = 1.7 if "urban_feeder_edge" in micros else 1.0
+
+        profiles[eco.species] = EffortAdjustedProfileRow(
+            species=eco.species,
+            mnbl_cd=1,
+            mnbl_cw=0,
+            mnbl_rec_cd=1,
+            mnbl_rec_cw=0,
+            close_neighbor_rec_cd=5,
+            close_neighbor_weighted=4.0,
+            near_100km_rec_cd=10,
+            reg_cd=20,
+            reg_cw=2,
+            cw_miss_share=0.05,
+            noct_odds_ratio=noct_or,
+            feed_odds_ratio=feed_or,
+            foot_odds_ratio=foot_or,
+            mild_odds_ratio=mild_or,
+            open_water_odds_ratio=water_or,
+            low_snow_odds_ratio=snow_or,
+            top_flags={},
+            median_temp_f=None,
+            median_snow_in=None,
+        )
+    return profiles
+
+
 def compute_effort_adjusted_profiles(
     cfg: CircleConfig,
     cache_path: Path,
@@ -142,9 +189,13 @@ def compute_effort_adjusted_profiles(
         logger.info("Loaded %d effort-adjusted species profiles from cache", len(cached))
         return cached
 
+    audubon_dir = cfg.paths.audubon_dir
+    if audubon_dir is None or not audubon_dir.exists():
+        logger.info("No local Audubon CBC CSV directory; using ecological habitat/weather baseline")
+        return build_ecological_baseline_profiles()
+
     name_map = _load_species_map(cfg.paths.species_names_csv)
     target_names = {e.species for e in SPECIES_ECOLOGY} | {"Cedar Waxwing"}
-    audubon_dir = cfg.paths.audubon_dir
     sp_file = next(audubon_dir.glob("*_CBC_Circle_Species_Report.csv"))
     eff_sum_file = next(audubon_dir.glob("*_CBC_Effort_Summary_Report.csv"))
     eff_many_file = next(audubon_dir.glob("*_CBC_Effort_Many_Types_Report.csv"))

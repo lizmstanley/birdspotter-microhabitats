@@ -137,32 +137,133 @@ def points_in_ring_vec(
     return inside
 
 
+def _natural_area_key(area: AreaPolygon) -> tuple[int, int, str]:
+    if area.area.isdigit():
+        return (0, int(area.area), area.area)
+    return (1, 0, area.area)
+
+
+def build_default_circle_areas(
+    lat: float, lon: float, radius_miles: float = 7.5
+) -> tuple[AreaPolygon, ...]:
+    """Build 4 quadrant wedge polygons covering a standard 15-mile diameter CBC circle."""
+    radius_m = radius_miles * 1609.344
+    lat_deg_per_m = 1.0 / 111320.0
+    lon_deg_per_m = 1.0 / (111320.0 * max(math.cos(math.radians(lat)), 0.1))
+    d_lat = radius_m * lat_deg_per_m
+    d_lon = radius_m * lon_deg_per_m
+
+    quadrants: tuple[tuple[str, str, int, int], ...] = (
+        ("1", "NE Quadrant", 0, 90),
+        ("2", "NW Quadrant", 90, 180),
+        ("3", "SW Quadrant", 180, 270),
+        ("4", "SE Quadrant", 270, 360),
+    )
+    areas: list[AreaPolygon] = []
+    for code, name, start_deg, end_deg in quadrants:
+        pts: list[tuple[float, float]] = [(round(lon, 6), round(lat, 6))]
+        for step in range(25):
+            ang = math.radians(start_deg + (end_deg - start_deg) * (step / 24.0))
+            p_lon = round(lon + d_lon * math.cos(ang), 6)
+            p_lat = round(lat + d_lat * math.sin(ang), 6)
+            pts.append((p_lon, p_lat))
+        pts.append((round(lon, 6), round(lat, 6)))
+        ring = tuple(pts)
+        lons = [pt[0] for pt in ring]
+        lats = [pt[1] for pt in ring]
+        areas.append(
+            AreaPolygon(
+                area=code,
+                name=name,
+                ring=ring,
+                min_lon=min(lons),
+                max_lon=max(lons),
+                min_lat=min(lats),
+                max_lat=max(lats),
+            )
+        )
+    return tuple(areas)
+
+
+def areas_to_geojson(
+    areas: tuple[AreaPolygon, ...], exclusion: AreaPolygon | None = None
+) -> dict[str, object]:
+    """Serialize AreaPolygon tuples into a GeoJSON FeatureCollection for map previews."""
+    palette = ("#2563eb", "#0d9488", "#ea580c", "#7c3aed", "#15803d", "#ca8a04")
+    features: list[dict[str, object]] = []
+    for idx, area in enumerate(areas):
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[lon, lat] for lon, lat in area.ring]],
+                },
+                "properties": {
+                    "kind": "area",
+                    "area": area.area,
+                    "name": area.name,
+                    "color": palette[idx % len(palette)],
+                },
+            }
+        )
+    if exclusion is not None:
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[lon, lat] for lon, lat in exclusion.ring]],
+                },
+                "properties": {
+                    "kind": "not-counted",
+                    "area": exclusion.area,
+                    "name": exclusion.name,
+                    "color": "#64748b",
+                },
+            }
+        )
+    return {"type": "FeatureCollection", "features": features}
+
+
 def load_areas(path: Path) -> tuple[tuple[AreaPolygon, ...], AreaPolygon | None]:
     with path.open(encoding="utf-8") as f:
         raw = json.load(f)
     areas: list[AreaPolygon] = []
     exclusion: AreaPolygon | None = None
-    for feat in raw["features"]:
-        props = feat["properties"]
+    for idx, feat in enumerate(raw["features"]):
+        geom = feat.get("geometry")
+        if not isinstance(geom, dict):
+            continue
+        gtype = geom.get("type")
+        if gtype == "Polygon":
+            coords = geom["coordinates"][0]
+        elif gtype == "MultiPolygon" and geom["coordinates"]:
+            coords = geom["coordinates"][0][0]
+        else:
+            continue
+        props = feat.get("properties") or {}
         kind = props.get("kind")
-        coords = feat["geometry"]["coordinates"][0]
         ring = tuple((float(pt[0]), float(pt[1])) for pt in coords)
         lons = [pt[0] for pt in ring]
         lats = [pt[1] for pt in ring]
+        raw_area = props.get("area") or props.get("code")
+        area_code = str(raw_area).strip() if raw_area is not None else str(idx + 1)
+        name = str(props.get("name") or f"Area {area_code}")
         poly = AreaPolygon(
-            area=str(props["area"]) if props.get("area") is not None else "",
-            name=str(props["name"]),
+            area=area_code,
+            name=name,
             ring=ring,
             min_lon=min(lons),
             max_lon=max(lons),
             min_lat=min(lats),
             max_lat=max(lats),
         )
-        if kind == "area":
-            areas.append(poly)
-        elif kind == "not-counted":
+        if kind == "not-counted":
             exclusion = poly
-    areas.sort(key=lambda a: int(a.area))
+        elif kind in (None, "area"):
+            areas.append(poly)
+    areas.sort(key=_natural_area_key)
     return tuple(areas), exclusion
 
 
@@ -234,6 +335,7 @@ def extract_connected_patches(
     pixel_acres: float,
     slope_grid: npt.NDArray[np.float64] | None = None,
     aspect_grid: npt.NDArray[np.float64] | None = None,
+    area_codes: tuple[str, ...] | None = None,
 ) -> list[tuple[str, float, float, float, float | None, float | None]]:
     """Return (area, lat, lon, acres, mean_slope, circular_mean_aspect) for 8-connected patches."""
     rows, cols = mask.shape
@@ -284,7 +386,10 @@ def extract_connected_patches(
                 math.atan2(float(np.mean(np.sin(ang))), float(np.mean(np.cos(ang))))
             )
             mean_aspect = round((circ + 360.0) % 360.0, 1)
-        patches.append((str(aid), c_lat, c_lon, acres, mean_slope, mean_aspect))
+        code = (
+            area_codes[aid - 1] if area_codes is not None and aid <= len(area_codes) else str(aid)
+        )
+        patches.append((code, c_lat, c_lon, acres, mean_slope, mean_aspect))
     return patches
 
 
@@ -295,7 +400,7 @@ def label_area_grid(
     exclusion: AreaPolygon | None,
 ) -> npt.NDArray[np.int16]:
     area_grid = np.zeros(lons.shape, dtype=np.int16)
-    for area in areas:
+    for idx, area in enumerate(areas):
         cand = (
             (lons >= area.min_lon)
             & (lons <= area.max_lon)
@@ -306,7 +411,7 @@ def label_area_grid(
         if len(rr) == 0:
             continue
         mask_in = points_in_ring_vec(lons[rr, cc], lats[rr, cc], area.ring)
-        area_grid[rr[mask_in], cc[mask_in]] = int(area.area)
+        area_grid[rr[mask_in], cc[mask_in]] = idx + 1
 
     if exclusion is not None:
         cand_ex = (
@@ -376,6 +481,7 @@ def extract_terrain_south_bluffs(
         pixel_acres=pixel_acres,
         slope_grid=slope_deg,
         aspect_grid=aspect_deg,
+        area_codes=tuple(a.area for a in areas),
     )
     logger.info("Extracted %d south-facing wooded bluff patches from 3DEP DEM", len(raw_patches))
     return [(*p, "south_facing_wooded_bluff") for p in raw_patches]

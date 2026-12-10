@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from birdspotter_microhabitats.build import run_build
-from birdspotter_microhabitats.config import load_circle_config
+from birdspotter_microhabitats.config import build_config_for_circle, load_circle_config
 from birdspotter_microhabitats.graph_store import (
     compare_scenarios_graph,
     query_area_graph,
@@ -19,6 +19,7 @@ from birdspotter_microhabitats.graph_store import (
     query_species_graph,
 )
 from birdspotter_microhabitats.mcp_server import create_server
+from birdspotter_microhabitats.public_sources import lookup_audubon_circle
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,14 +31,58 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     b_parser = sub.add_parser(
-        "build", help="Build SQLite graph, Neo4j Cypher, KML bundle, MapLibre HTML, and guides."
+        "build",
+        help="Build microhabitat graph, circle guide, KML bundle, MapLibre HTML, and GeoJSON.",
+    )
+    b_parser.add_argument(
+        "--circle",
+        type=str,
+        default=None,
+        help="Audubon CBC circle code (for example MNBL, WIMA, ILCH) to build directly.",
     )
     b_parser.add_argument(
         "--config",
         type=Path,
-        default=Path("config/bloomington.local.toml"),
-        help="Path to circle TOML config file.",
+        default=None,
+        help="Path to circle TOML config file (used when --circle is omitted).",
     )
+    b_parser.add_argument(
+        "--areas",
+        type=Path,
+        default=None,
+        help="Optional GeoJSON area boundaries file (defaults to 4 circle quadrants).",
+    )
+    b_parser.add_argument(
+        "--audubon-dir",
+        type=Path,
+        default=None,
+        help="Optional local Audubon CBC CSV directory for effort-controlled regional scoring.",
+    )
+    b_parser.add_argument(
+        "--nlcd-tiff",
+        type=Path,
+        default=None,
+        help="Optional local NLCD 30m EPSG:5070 GeoTIFF (fetched from MRLC WCS if omitted).",
+    )
+    b_parser.add_argument(
+        "--forecast-json",
+        type=Path,
+        default=None,
+        help="Optional local forecast JSON (fetched live from Open-Meteo if omitted).",
+    )
+    b_parser.add_argument(
+        "--live-weather",
+        action="store_true",
+        help="Force fetching a fresh Open-Meteo weather forecast instead of local forecast JSON.",
+    )
+    b_parser.add_argument(
+        "--include-boreal",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Include or exclude boreal irruptive species (defaults by latitude).",
+    )
+    b_parser.add_argument("--cache-dir", type=Path, default=Path("cache"))
+    b_parser.add_argument("--output-dir", type=Path, default=None)
     b_parser.add_argument(
         "--load-neo4j",
         action="store_true",
@@ -72,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         "--scenario",
         type=str,
         default="dec19_2026_forecast",
-        choices=("dec19_2026_forecast", "cold_deep_snow", "mild_open_winter"),
+        choices=("dec19_2026_forecast", "live_forecast", "cold_deep_snow", "mild_open_winter"),
     )
     q_parser.add_argument(
         "--public-only",
@@ -85,7 +130,34 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd == "build":
-        cfg = load_circle_config(args.config)
+        if args.circle:
+            circle_info = lookup_audubon_circle(args.circle, args.cache_dir)
+            out_dir = (
+                args.output_dir
+                if args.output_dir is not None
+                else Path("output") / circle_info.code.lower()
+            )
+            cfg = build_config_for_circle(
+                circle_info,
+                cache_dir=args.cache_dir,
+                output_dir=out_dir,
+                areas_geojson=args.areas,
+                audubon_dir=args.audubon_dir,
+                nlcd_tiff=args.nlcd_tiff,
+                forecast_json=args.forecast_json,
+                include_boreal=args.include_boreal,
+                use_live_weather=bool(args.live_weather or args.forecast_json is None),
+            )
+        else:
+            config_path = (
+                args.config if args.config is not None else Path("config/bloomington.local.toml")
+            )
+            cfg = load_circle_config(config_path)
+            if args.live_weather:
+                from dataclasses import replace
+
+                cfg = replace(cfg, use_live_weather=True)
+
         summary = run_build(
             cfg,
             neo4j_uri=args.neo4j_uri if args.load_neo4j else None,

@@ -1,0 +1,21 @@
+# Copy to config/bloomington.local.toml (gitignored) and point paths to your local files.
+circle_code = "MNBL"
+circle_name = "Bloomington, MN"
+lat = 44.8127
+lon = -93.2199
+radius_km = 300.0
+close_radius_km = 55.0
+near_radius_km = 100.0
+include_boreal = false
+require_circle_history = true
+
+[paths]
+areas_geojson = "data/circle-areas.json"
+forecast_json = "data/cbc-forecast.json"
+area_reference_md = "data/area-reference.md"
+nlcd_tiff = "data/nlcd_2025.tif"
+audubon_dir = "audubon/CBC_Data_Request"
+species_names_csv = "data/species_names.csv"
+special_access_json = "config/special_access_zones.json"
+cache_dir = "cache"
+output_dir = "output"

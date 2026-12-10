@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>__CIRCLE_NAME__ CBC Microhabitat &amp; Owl Scouting Map</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; display: flex; height: 100vh; color: #0f172a; }
+    #sidebar { width: 340px; padding: 14px; overflow-y: auto; border-right: 1px solid #cbd5e1; background: #f8fafc; }
+    #map { flex: 1; }
+    h1 { font-size: 16px; margin: 0 0 6px; }
+    h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin: 14px 0 6px; }
+    select { width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; }
+    .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; cursor: pointer; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex-shrink: 0; border: 1px solid #1e293b; }
+    .note { font-size: 12px; color: #475569; line-height: 1.4; margin: 6px 0; }
+    .stat { font-size: 12px; background: #e2e8f0; padding: 6px 8px; border-radius: 6px; margin-top: 8px; }
+    .popup-h { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+    .popup-sub { font-size: 11px; color: #475569; margin-bottom: 6px; }
+    .popup-list { margin: 4px 0 6px 16px; padding: 0; font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+    .b-pub { background: #dcfce7; color: #166534; }
+    .b-cem { background: #e0e7ff; color: #3730a3; }
+    .b-spec { background: #ffedd5; color: #9a3412; }
+    .b-road { background: #fef9c3; color: #854d0e; }
+    .b-priv { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>__CIRCLE_NAME__ CBC Scouting Map</h1>
+    <p class="note">Microhabitats from MN DNR Springs, USGS 3DEP terrain aspect, OSM, and 2025 NLCD, matched to regional CBC data.</p>
+    <h2>Jump to Area</h2>
+    <select id="areaSelect"><option value="all">All Areas (Full Circle)</option></select>
+    <h2>Target Mode</h2>
+    <select id="modeSelect">
+      <option value="dec19_mild_targets">__LIVE_LABEL__</option>
+      <option value="cold_snow_targets">__COLD_LABEL__</option>
+      <option value="owl_targets">Owl Guide Mode (All 7 Winter Owls)</option>
+    </select>
+    <h2>Access Filter</h2>
+    <label class="chk"><input type="checkbox" class="acc" value="public_park_or_trail" checked /> Public Park / Trail</label>
+    <label class="chk"><input type="checkbox" class="acc" value="public_cemetery" checked /> Public Cemetery</label>
+    <label class="chk"><input type="checkbox" class="acc" value="special_access_coordinated" checked /> Special Access (Escort / Gate / Xcel)</label>
+    <label class="chk"><input type="checkbox" class="acc" value="roadside_check" checked /> Roadside / Overlook</label>
+    <label class="chk"><input type="checkbox" class="acc" value="private_outreach_candidate" checked /> Private Land (Outreach Candidate)</label>
+    <h2>Microhabitat Layers</h2>
+    <label class="chk"><input type="checkbox" class="mic" value="groundwater_seep" checked /><span class="dot" style="background:#0284c7"></span>Groundwater Springs / Seeps</label>
+    <label class="chk"><input type="checkbox" class="mic" value="south_facing_wooded_bluff" checked /><span class="dot" style="background:#ea580c"></span>South-Facing Wooded Bluffs (3DEP)</label>
+    <label class="chk"><input type="checkbox" class="mic" value="conifer_grove" checked /><span class="dot" style="background:#15803d"></span>Conifer / Mixed Forest Groves</label>
+    <label class="chk"><input type="checkbox" class="mic" value="conifer_cemetery_roost" checked /><span class="dot" style="background:#7c3aed"></span>Cemeteries (Roost / Fruit)</label>
+    <label class="chk"><input type="checkbox" class="mic" value="warm_water_outflow" checked /><span class="dot" style="background:#dc2626"></span>Warm-Water Outflows</label>
+    <label class="chk"><input type="checkbox" class="mic" value="landfill_gull_staging" checked /><span class="dot" style="background:#991b1b"></span>Landfill Gull Staging</label>
+    <label class="chk"><input type="checkbox" class="mic" value="emergent_wetland" checked /><span class="dot" style="background:#0d9488"></span>Emergent Wetlands / Fens</label>
+    <label class="chk"><input type="checkbox" class="mic" value="open_grass_brush_edge" checked /><span class="dot" style="background:#ca8a04"></span>Open Grass / Scrub / Ag Blocks</label>
+    <div id="countStat" class="stat">Showing all spots...</div>
+  </aside>
+  <div id="map"></div>
+  <script>
+    const AREAS = __AREAS_JSON__;
+    const SPOTS = __SPOTS_JSON__;
+    const COLORS = {
+      groundwater_seep: '#0284c7', south_facing_wooded_bluff: '#ea580c',
+      conifer_grove: '#15803d', conifer_cemetery_roost: '#7c3aed',
+      warm_water_outflow: '#dc2626', landfill_gull_staging: '#991b1b',
+      emergent_wetland: '#0d9488', open_grass_brush_edge: '#ca8a04'
+    };
+    const areaSelect = document.getElementById('areaSelect');
+    const areaBounds = {};
+    AREAS.features.filter(f => f.properties.kind === 'area')
+      .sort((a,b) => Number(a.properties.area) - Number(b.properties.area))
+      .forEach(f => {
+        const opt = document.createElement('option');
+        opt.value = f.properties.area;
+        opt.textContent = f.properties.name;
+        areaSelect.appendChild(opt);
+        const pts = f.geometry.coordinates[0];
+        const lons = pts.map(p => p[0]), lats = pts.map(p => p[1]);
+        areaBounds[f.properties.area] = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
+      });
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/liberty',
+      center: [__CENTER_LON__, __CENTER_LAT__],
+      zoom: 11
+    });
+    map.addControl(new maplibregl.NavigationControl(), 'top-right');
+    function updateFilter() {
+      const area = areaSelect.value;
+      const mode = document.getElementById('modeSelect').value;
+      const accs = [...document.querySelectorAll('.acc:checked')].map(el => el.value);
+      const mics = [...document.querySelectorAll('.mic:checked')].map(el => el.value);
+      const filtered = SPOTS.features.filter(f => {
+        const p = f.properties;
+        if (area !== 'all' && p.area !== area) return false;
+        if (!accs.includes(p.access_tier)) return false;
+        if (!mics.includes(p.microhabitat)) return false;
+        if (mode === 'owl_targets' && (!p.owl_targets || p.owl_targets.length === 0)) return false;
+        return true;
+      });
+      map.getSource('spots').setData({ type: 'FeatureCollection', features: filtered });
+      document.getElementById('countStat').textContent = `Showing ${filtered.length} of ${SPOTS.features.length} spots`;
+      if (area !== 'all' && areaBounds[area]) {
+        map.fitBounds(areaBounds[area], { padding: 40, maxZoom: 14 });
+      }
+    }
+    map.on('load', () => {
+      map.addSource('areas', { type: 'geojson', data: AREAS });
+      map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', filter: ['==', ['get', 'kind'], 'area'], paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.08 } });
+      map.addLayer({ id: 'area-line', type: 'line', source: 'areas', filter: ['==', ['get', 'kind'], 'area'], paint: { 'line-color': ['get', 'color'], 'line-width': 1.8 } });
+      map.addLayer({ id: 'excluded', type: 'fill', source: 'areas', filter: ['==', ['get', 'kind'], 'not-counted'], paint: { 'fill-color': '#64748b', 'fill-opacity': 0.35 } });
+      map.addSource('spots', { type: 'geojson', data: SPOTS });
+      map.addLayer({
+        id: 'spots-circle', type: 'circle', source: 'spots',
+        paint: {
+          'circle-radius': ['case', ['==', ['get', 'access_tier'], 'private_outreach_candidate'], 5, 6.5],
+          'circle-color': ['match', ['get', 'microhabitat'],
+            'groundwater_seep', COLORS.groundwater_seep,
+            'south_facing_wooded_bluff', COLORS.south_facing_wooded_bluff,
+            'conifer_grove', COLORS.conifer_grove,
+            'conifer_cemetery_roost', COLORS.conifer_cemetery_roost,
+            'warm_water_outflow', COLORS.warm_water_outflow,
+            'landfill_gull_staging', COLORS.landfill_gull_staging,
+            'emergent_wetland', COLORS.emergent_wetland,
+            'open_grass_brush_edge', COLORS.open_grass_brush_edge, '#334155'],
+          'circle-stroke-width': ['case', ['==', ['get', 'access_tier'], 'private_outreach_candidate'], 2.2, 1.2],
+          'circle-stroke-color': ['case', ['==', ['get', 'access_tier'], 'private_outreach_candidate'], '#ffffff', '#0f172a']
+        }
+      });
+      map.on('click', 'spots-circle', (e) => {
+        const feat = e.features[0], p = feat.properties, [lon, lat] = feat.geometry.coordinates;
+        const mode = document.getElementById('modeSelect').value;
+        const targets = JSON.parse(p[mode] || '[]');
+        const badgeCls = p.access_tier === 'public_park_or_trail' ? 'b-pub'
+          : p.access_tier === 'public_cemetery' ? 'b-cem'
+          : p.access_tier === 'special_access_coordinated' ? 'b-spec'
+          : p.access_tier === 'roadside_check' ? 'b-road' : 'b-priv';
+        const gmaps = `https://www.google.com/maps?q=${lat},${lon}`;
+        const html = `<div class="popup-h">Area ${p.area}: ${p.name}</div>`
+          + `<div class="popup-sub">${p.detail}</div>`
+          + `<span class="badge ${badgeCls}">${p.access_tier.replaceAll('_', ' ')}</span>`
+          + `<div class="popup-sub" style="margin-top:4px">${p.access_note}</div>`
+          + `<div style="font-size:12px;font-weight:600;margin-top:6px">Matched targets:</div>`
+          + `<ul class="popup-list">${targets.map(t => `<li>${t}</li>`).join('') || '<li>General winter check</li>'}</ul>`
+          + `<a href="${gmaps}" target="_blank" style="font-size:12px">Open ${lat.toFixed(5)}, ${lon.toFixed(5)} in Google Maps</a>`;
+        new maplibregl.Popup({ maxWidth: '320px' }).setLngLat([lon, lat]).setHTML(html).addTo(map);
+      });
+      map.on('mouseenter', 'spots-circle', () => { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'spots-circle', () => { map.getCanvas().style.cursor = ''; });
+      updateFilter();
+    });
+    areaSelect.addEventListener('change', updateFilter);
+    document.getElementById('modeSelect').addEventListener('change', updateFilter);
+    document.querySelectorAll('.acc, .mic').forEach(el => el.addEventListener('change', updateFilter));
+  </script>
+</body>
+</html>

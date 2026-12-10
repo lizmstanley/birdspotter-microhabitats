@@ -1,0 +1,50 @@
+[project]
+name = "cbc-scout-graph"
+version = "0.1.0"
+description = "Knowledge graph, MCP server, and KML scouting generator for Christmas Bird Count microhabitats"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.0.0",
+    "neo4j>=5.28.0",
+    "numpy>=2.2.0",
+    "scikit-learn>=1.6.0",
+    "tifffile>=2025.1.0",
+]
+
+[project.scripts]
+cbc-scout-graph = "cbc_scout_graph.cli:main"
+cbc-scout-mcp = "cbc_scout_graph.mcp_server:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "ruff>=0.11",
+]
+
+[build-system]
+requires = ["uv_build>=0.6,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "DTZ", "S", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--import-mode=importlib"]

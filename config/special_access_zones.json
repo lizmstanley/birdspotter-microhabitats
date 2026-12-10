@@ -1,0 +1,29 @@
+[
+  {
+    "name": "Black Dog Lake / Xcel Energy",
+    "areas": ["5"],
+    "min_lat": 44.788,
+    "max_lat": 44.822,
+    "min_lon": -93.285,
+    "max_lon": -93.223,
+    "note": "Requires special access coordinated with Xcel Energy (do not enter Xcel property without approval)"
+  },
+  {
+    "name": "MSP Airport / Cargo Rd",
+    "areas": ["19"],
+    "min_lat": 44.863,
+    "max_lat": 44.896,
+    "min_lon": -93.245,
+    "max_lon": -93.190,
+    "note": "Requires MAC airport escort arranged ahead of count day (no extra passenger seat)"
+  },
+  {
+    "name": "Lebanon Hills Regional Park (gated sections)",
+    "areas": ["1", "2"],
+    "min_lat": 44.766,
+    "max_lat": 44.798,
+    "min_lon": -93.208,
+    "max_lon": -93.128,
+    "note": "Check in at the Lebanon Hills Visitor Center desk to have gated access opened"
+  }
+]

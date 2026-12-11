@@ -6,18 +6,24 @@ import datetime as dt
 import json
 import logging
 import math
+import time
 import urllib.parse
 from pathlib import Path
 
 import numpy as np
 
-from birdspotter_microhabitats.fetchers import fetch_bytes_cached, fetch_json_cached
-from birdspotter_microhabitats.geo import PIXEL_SIZE_M, lonlat_to_albers
+from birdspotter_microhabitats.fetchers import (
+    bbox_cache_tag,
+    fetch_bytes_cached,
+    fetch_json_cached,
+)
+from birdspotter_microhabitats.geo import PIXEL_SIZE_M, lonlat_to_albers, read_nlcd_grid
 from birdspotter_microhabitats.models import AudubonCircleInfo, ScoutDataError, WeatherScenario
 
 logger = logging.getLogger(__name__)
 
 CIRCLES_LIST_URL = "https://nas-cbc-circles-worker.nas-cbc-circles-worker.workers.dev/circles"
+CIRCLES_CACHE_TTL_S = 7 * 24 * 60 * 60
 MRLC_WORKSPACE = "mrlc_Land-Cover-Native_conus_year_data"
 MRLC_COVERAGE = "Land-Cover-Native_conus_year_data"
 MRLC_WCS_URL = f"https://www.mrlc.gov/geoserver/{MRLC_WORKSPACE}/wcs"
@@ -36,16 +42,33 @@ def bbox_in_conus(bbox: tuple[float, float, float, float]) -> bool:
     return min_lon >= -126.0 and max_lon <= -66.0 and min_lat >= 24.0 and max_lat <= 50.0
 
 
+def _read_circles_list_bytes(cache_dir: Path) -> bytes:
+    cache_path = cache_dir / "audubon_circles.json"
+    stale_backup: bytes | None = None
+    if cache_path.exists() and cache_path.stat().st_size > 0:
+        age_s = time.time() - cache_path.stat().st_mtime
+        if age_s < CIRCLES_CACHE_TTL_S:
+            return cache_path.read_bytes()
+        stale_backup = cache_path.read_bytes()
+        cache_path.unlink(missing_ok=True)
+
+    fresh = fetch_bytes_cached(cache_path, CIRCLES_LIST_URL)
+    if fresh is not None:
+        return fresh
+    if stale_backup is not None:
+        logger.warning("Using stale cached Audubon circle list after refresh failure")
+        cache_path.write_bytes(stale_backup)
+        return stale_backup
+    raise ScoutDataError(f"Could not download Audubon circle list from {CIRCLES_LIST_URL}")
+
+
 def lookup_audubon_circle(circle_code: str, cache_dir: Path) -> AudubonCircleInfo:
     """Look up an Audubon CBC circle by code using the cached public circles list."""
     wanted = circle_code.strip().upper()
     if not wanted:
         raise ScoutDataError("Circle code must be non-empty")
 
-    cache_path = cache_dir / "audubon_circles.json"
-    raw_bytes = fetch_bytes_cached(cache_path, CIRCLES_LIST_URL)
-    if raw_bytes is None:
-        raise ScoutDataError(f"Could not download Audubon circle list from {CIRCLES_LIST_URL}")
+    raw_bytes = _read_circles_list_bytes(cache_dir)
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as err:
@@ -100,8 +123,9 @@ def fetch_nlcd_geotiff(
     top = math.ceil((float(np.max(ys)) + pad) / PIXEL_SIZE_M) * PIXEL_SIZE_M
 
     code_slug = circle_code.lower()
+    btag = bbox_cache_tag(bbox)
     for year in years:
-        cache_path = cache_dir / f"nlcd_{code_slug}_{year}.tif"
+        cache_path = cache_dir / f"nlcd_{code_slug}_{btag}_{year}.tif"
         if cache_path.exists() and cache_path.stat().st_size > 1024:
             logger.info("Using cached NLCD %d raster -> %s", year, cache_path)
             return cache_path
@@ -128,6 +152,12 @@ def fetch_nlcd_geotiff(
             logger.warning("MRLC WCS did not return a valid GeoTIFF for year %d", year)
             cache_path.unlink(missing_ok=True)
             continue
+        try:
+            read_nlcd_grid(cache_path)
+        except ScoutDataError as err:
+            logger.warning("Downloaded NLCD %d failed grid validation: %s", year, err)
+            cache_path.unlink(missing_ok=True)
+            continue
         logger.info("Fetched MRLC Annual NLCD %d (%d KB) -> %s", year, len(raw) // 1024, cache_path)
         return cache_path
 
@@ -145,6 +175,103 @@ def _estimate_lakes_frozen_share(mean_temp_f: float) -> float:
     if mean_temp_f <= 30.0:
         return 0.2
     return 0.0
+
+
+def _is_number(val: object) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def parse_open_meteo_forecast(
+    payload: dict[str, object],
+    circle_code: str,
+    target_date: str | None = None,
+) -> WeatherScenario | None:
+    """Parse an Open-Meteo JSON response into a WeatherScenario for the chosen date."""
+    daily = payload.get("daily")
+    if not isinstance(daily, dict):
+        return None
+
+    times = daily.get("time")
+    highs = daily.get("temperature_2m_max")
+    lows = daily.get("temperature_2m_min")
+    snows = daily.get("snowfall_sum")
+    winds = daily.get("wind_speed_10m_max")
+    if not (
+        isinstance(times, list)
+        and isinstance(highs, list)
+        and isinstance(lows, list)
+        and len(times) > 0
+        and len(highs) == len(times)
+        and len(lows) == len(times)
+    ):
+        return None
+
+    chosen_idx = 0
+    if target_date and target_date in times:
+        chosen_idx = times.index(target_date)
+    else:
+        for idx, day_s in enumerate(times[:7]):
+            try:
+                if dt.date.fromisoformat(str(day_s)).weekday() == 5:
+                    chosen_idx = idx
+                    break
+            except ValueError:
+                continue
+
+    raw_high = highs[chosen_idx]
+    raw_low = lows[chosen_idx]
+    if not (_is_number(raw_high) and _is_number(raw_low)):
+        logger.warning(
+            "Open-Meteo forecast missing temperatures for %s on index %d", circle_code, chosen_idx
+        )
+        return None
+
+    chosen_date = str(times[chosen_idx])
+    high_f = float(raw_high)
+    low_f = float(raw_low)
+    mean_f = round(0.5 * (high_f + low_f), 1)
+    snow_in = (
+        float(snows[chosen_idx])
+        if isinstance(snows, list) and chosen_idx < len(snows) and _is_number(snows[chosen_idx])
+        else 0.0
+    )
+    wind_mph = (
+        float(winds[chosen_idx])
+        if isinstance(winds, list) and chosen_idx < len(winds) and _is_number(winds[chosen_idx])
+        else 0.0
+    )
+
+    hourly = payload.get("hourly")
+    if isinstance(hourly, dict):
+        h_times = hourly.get("time")
+        h_depths = hourly.get("snow_depth")
+        day_depths: list[float] = []
+        if isinstance(h_times, list) and isinstance(h_depths, list):
+            prefix = f"{chosen_date}T"
+            for ts, val in zip(h_times, h_depths, strict=False):
+                if str(ts).startswith(prefix) and _is_number(val):
+                    day_depths.append(float(val))
+        elif isinstance(h_depths, list):
+            day_slice = h_depths[chosen_idx * 24 : (chosen_idx + 1) * 24]
+            day_depths = [float(v) for v in day_slice if _is_number(v)]
+        if day_depths:
+            # Open-Meteo snow_depth is in meters; convert chosen-day max depth to inches.
+            snow_in = max(snow_in, round(max(day_depths) * 39.3701, 1))
+
+    lakes_frozen = _estimate_lakes_frozen_share(mean_f)
+    label = (
+        f"Live Forecast {chosen_date} ({low_f:.0f}-{high_f:.0f} F, "
+        f"{snow_in:.1f} in snow, wind {wind_mph:.0f} mph, "
+        f"~{int(100 * lakes_frozen)}% lakes frozen)"
+    )
+    logger.info("Loaded live Open-Meteo forecast for %s: %s", circle_code, label)
+    return WeatherScenario(
+        id="live_forecast",
+        label=label,
+        mean_temp_f=mean_f,
+        snow_depth_in=round(snow_in, 1),
+        lakes_frozen_share=lakes_frozen,
+    )
 
 
 def fetch_live_weather_forecast(
@@ -173,60 +300,4 @@ def fetch_live_weather_forecast(
     payload = fetch_json_cached(cache_path, f"{OPEN_METEO_URL}?{params}")
     if payload is None:
         return None
-    daily = payload.get("daily")
-    if not isinstance(daily, dict):
-        return None
-
-    times = daily.get("time")
-    highs = daily.get("temperature_2m_max")
-    lows = daily.get("temperature_2m_min")
-    snows = daily.get("snowfall_sum")
-    winds = daily.get("wind_speed_10m_max")
-    if not (
-        isinstance(times, list)
-        and isinstance(highs, list)
-        and isinstance(lows, list)
-        and len(times) > 0
-    ):
-        return None
-
-    chosen_idx = 0
-    if target_date and target_date in times:
-        chosen_idx = times.index(target_date)
-    else:
-        for idx, day_s in enumerate(times[:7]):
-            try:
-                if dt.date.fromisoformat(str(day_s)).weekday() == 5:
-                    chosen_idx = idx
-                    break
-            except ValueError:
-                continue
-
-    chosen_date = str(times[chosen_idx])
-    high_f = float(highs[chosen_idx])
-    low_f = float(lows[chosen_idx])
-    mean_f = round(0.5 * (high_f + low_f), 1)
-    snow_in = float(snows[chosen_idx]) if isinstance(snows, list) and snows[chosen_idx] else 0.0
-    wind_mph = float(winds[chosen_idx]) if isinstance(winds, list) and winds[chosen_idx] else 0.0
-
-    hourly = payload.get("hourly")
-    if isinstance(hourly, dict) and isinstance(hourly.get("snow_depth"), list):
-        depths = [float(v) for v in hourly["snow_depth"] if isinstance(v, (int, float))]
-        if depths:
-            # Open-Meteo snow_depth is in meters; convert max forecast depth to inches.
-            snow_in = max(snow_in, round(max(depths[: chosen_idx * 24 + 24]) * 39.3701, 1))
-
-    lakes_frozen = _estimate_lakes_frozen_share(mean_f)
-    label = (
-        f"Live Forecast {chosen_date} ({low_f:.0f}-{high_f:.0f} F, "
-        f"{snow_in:.1f} in snow, wind {wind_mph:.0f} mph, "
-        f"~{int(100 * lakes_frozen)}% lakes frozen)"
-    )
-    logger.info("Loaded live Open-Meteo forecast for %s: %s", circle_code, label)
-    return WeatherScenario(
-        id="live_forecast",
-        label=label,
-        mean_temp_f=mean_f,
-        snow_depth_in=round(snow_in, 1),
-        lakes_frozen_share=lakes_frozen,
-    )
+    return parse_open_meteo_forecast(payload, circle_code, target_date=target_date)

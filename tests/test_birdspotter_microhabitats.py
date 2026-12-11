@@ -16,6 +16,7 @@ from birdspotter_microhabitats.geo import (
     albers_to_lonlat,
     build_default_circle_areas,
     compute_slope_aspect,
+    load_areas,
     lonlat_to_albers,
 )
 from birdspotter_microhabitats.graph_store import (
@@ -43,6 +44,7 @@ from birdspotter_microhabitats.public_sources import (
     bbox_in_conus,
     bbox_overlaps_minnesota,
     lookup_audubon_circle,
+    parse_open_meteo_forecast,
 )
 from birdspotter_microhabitats.scoring import build_ecological_baseline_profiles, score_targets
 
@@ -312,8 +314,9 @@ def test_graph_queries_cypher_kml_and_mcp_server(tmp_path: Path) -> None:
         {scen.id: targets},
     )
 
-    area_res = query_area_graph(db, "5", scen.id, include_private=False)
+    area_res = query_area_graph(db, "5", include_private=False)
     assert area_res["spot_count"] == 2
+    assert area_res["scenario"] == scen.id
     sp_res = query_species_graph(db, "snipe")
     assert sp_res["species"] == "Wilson's Snipe"
     assert sp_res["matching_spots_total"] == 2
@@ -328,9 +331,13 @@ def test_graph_queries_cypher_kml_and_mcp_server(tmp_path: Path) -> None:
     assert scen.id in comp_res
 
     cypher_path = tmp_path / "import.cypher"
-    export_neo4j_cypher(cypher_path, (area,), spots, (scen,), {scen.id: targets})
+    export_neo4j_cypher(
+        cypher_path, (area,), spots, (scen,), {scen.id: targets}, circle_code="WIMA"
+    )
     cypher_text = cypher_path.read_text(encoding="utf-8")
     assert "CREATE CONSTRAINT cbc_spot_id IF NOT EXISTS" in cypher_text
+    assert "WIMA:5" in cypher_text
+    assert "WIMA:dec19_2026_forecast" in cypher_text
     assert "MERGE (p)-[:LOCATED_IN_AREA]->(a)" in cypher_text
 
     kml_dir = tmp_path / "kml"
@@ -419,3 +426,58 @@ def test_lookup_audubon_circle_and_baseline_scoring(tmp_path: Path) -> None:
     )
     assert len(scored) >= 20
     assert any(t.weather_fit != "weather-neutral" for t in scored)
+    assert all(t.mnbl_recent == "n/a (baseline)" for t in scored)
+    assert all(t.close_neighbor_hits == 0 for t in scored)
+
+
+def test_parse_open_meteo_forecast_uses_chosen_day_snow_and_handles_null_temps() -> None:
+    payload: dict[str, object] = {
+        "daily": {
+            "time": ["2026-12-18", "2026-12-19"],
+            "temperature_2m_max": [20.0, 38.0],
+            "temperature_2m_min": [10.0, 28.0],
+            "snowfall_sum": [3.0, 0.0],
+            "wind_speed_10m_max": [12.0, 7.0],
+        },
+        "hourly": {
+            "time": ["2026-12-18T12:00", "2026-12-19T12:00"],
+            "snow_depth": [0.25, 0.0],
+        },
+    }
+    scen = parse_open_meteo_forecast(payload, "MNBL", target_date="2026-12-19")
+    assert scen is not None
+    assert scen.mean_temp_f == 33.0
+    assert scen.snow_depth_in == 0.0
+
+    bad_payload: dict[str, object] = {
+        "daily": {
+            "time": ["2026-12-19"],
+            "temperature_2m_max": [None],
+            "temperature_2m_min": [28.0],
+        }
+    }
+    assert parse_open_meteo_forecast(bad_payload, "MNBL", target_date="2026-12-19") is None
+
+
+def test_load_areas_preserves_multipolygon_components(tmp_path: Path) -> None:
+    gj = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"code": "A", "name": "Split Area"},
+                "geometry": {
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        [[[-93.3, 44.8], [-93.29, 44.8], [-93.29, 44.81], [-93.3, 44.8]]],
+                        [[[-93.2, 44.8], [-93.19, 44.8], [-93.19, 44.81], [-93.2, 44.8]]],
+                    ],
+                },
+            }
+        ],
+    }
+    p = tmp_path / "areas.geojson"
+    p.write_text(json.dumps(gj), encoding="utf-8")
+    areas, _ = load_areas(p)
+    assert len(areas) == 2
+    assert [a.area for a in areas] == ["A", "A"]

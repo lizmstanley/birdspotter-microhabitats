@@ -116,8 +116,8 @@ def main(argv: list[str] | None = None) -> int:
     q_parser.add_argument(
         "--scenario",
         type=str,
-        default="dec19_2026_forecast",
-        choices=("dec19_2026_forecast", "live_forecast", "cold_deep_snow", "mild_open_winter"),
+        default=None,
+        help="Optional weather scenario ID (defaults to the graph's active forecast).",
     )
     q_parser.add_argument(
         "--public-only",

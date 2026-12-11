@@ -33,10 +33,10 @@ def create_server(db_path: Path | None = None) -> MCPServer[Any]:
     @mcp.tool()
     def query_area_scouting(
         area: str,
-        scenario: str = "dec19_2026_forecast",
+        scenario: str | None = None,
         include_private: bool = False,
     ) -> str:
-        """Return ranked unusual species and microhabitat spots for a single CBC area (1-24)."""
+        """Return ranked unusual species and microhabitat spots for a single area."""
         result = query_area_graph(
             target_db,
             area=area,

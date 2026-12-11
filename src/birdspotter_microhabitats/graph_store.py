@@ -178,15 +178,29 @@ def build_sqlite_graph(
         conn.commit()
 
 
+def _resolve_active_scenario(conn: sqlite3.Connection, scenario_id: str | None) -> str:
+    if scenario_id:
+        return scenario_id
+    rows = conn.execute(
+        "SELECT node_id FROM nodes WHERE label = 'WeatherScenario' ORDER BY node_id"
+    ).fetchall()
+    scenario_ids = [str(r[0]).removeprefix("scenario:") for r in rows]
+    for candidate in scenario_ids:
+        if candidate != "cold_deep_snow":
+            return candidate
+    return scenario_ids[0] if scenario_ids else "live_forecast"
+
+
 def query_area_graph(
     db_path: Path,
     area: str,
-    scenario_id: str,
+    scenario_id: str | None = None,
     include_private: bool = True,
     include_irruptives: bool = False,
 ) -> dict[str, object]:
     """Traverse Spot -> Area, Spot -> Microhabitat <- Species -> WeatherScenario for one area."""
     with sqlite3.connect(db_path) as conn:
+        resolved_scenario = _resolve_active_scenario(conn, scenario_id)
         area_row = conn.execute(
             "SELECT name, props_json FROM nodes WHERE node_id = ?", (f"area:{area}",)
         ).fetchone()
@@ -216,7 +230,7 @@ def query_area_graph(
             JOIN edges pm ON pm.src_id = s.node_id AND pm.rel_type = 'PREFERS_MICROHABITAT'
             WHERE fs.rel_type = 'FAVORED_IN_SCENARIO' AND fs.dst_id = ?
             """,
-            (f"scenario:{scenario_id}",),
+            (f"scenario:{resolved_scenario}",),
         ).fetchall()
 
     sp_map: dict[str, dict[str, object]] = {}
@@ -253,7 +267,7 @@ def query_area_graph(
         "area": area,
         "area_name": area_row[0],
         "nlcd_stats": json.loads(area_row[1]).get("nlcd_stats", {}),
-        "scenario": scenario_id,
+        "scenario": resolved_scenario,
         "spot_count": len(spots),
         "ranked_species": ranked_species[:15],
         "spots": spots,

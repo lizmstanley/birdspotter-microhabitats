@@ -29,6 +29,7 @@ from birdspotter_microhabitats.geo import (
     extract_terrain_south_bluffs,
     label_area_grid,
     load_areas,
+    natural_area_key,
     read_nlcd_grid,
 )
 from birdspotter_microhabitats.graph_store import build_sqlite_graph
@@ -40,6 +41,7 @@ from birdspotter_microhabitats.models import (
     MicrohabitatSpot,
     PublicPolygon,
     ScoredTarget,
+    ScoutDataError,
     SpecialAccessZone,
     SpeciesTier,
     WeatherScenario,
@@ -142,12 +144,15 @@ def _extract_nlcd_spots_and_stats(
     }
     area_codes = tuple(a.area for a in areas)
     area_stats: dict[str, dict[str, float]] = {}
+    area_indices: dict[str, list[int]] = defaultdict(list)
     for idx, area in enumerate(areas):
-        a_vals = values[area_grid == (idx + 1)]
+        area_indices[area.area].append(idx + 1)
+    for aid, ids in area_indices.items():
+        a_vals = values[np.isin(area_grid, ids)]
         stats: dict[str, float] = {"total_acres": round(float(len(a_vals)) * pixel_acres, 1)}
         for label, codes in class_groups.items():
             stats[label] = round(int(np.isin(a_vals, codes).sum()) * pixel_acres, 1)
-        area_stats[area.area] = stats
+        area_stats[aid] = stats
 
     patch_specs: tuple[tuple[MicrohabitatKind, tuple[int, ...], int, str], ...] = (
         ("conifer_grove", (42, 43), 8, "NLCD Evergreen/Mixed Forest cluster"),
@@ -586,7 +591,7 @@ def _write_owl_guide_md(
         if s.microhabitat == "conifer_grove" and s.access_tier != "private_outreach_candidate"
     ]
     lines.append("- **Publicly accessible cemeteries to scan:**")
-    for s in sorted(cemeteries, key=lambda x: int(x.area)):
+    for s in sorted(cemeteries, key=lambda x: natural_area_key(x.area)):
         lines.append(f"  - **Area {s.area}:** {s.name} (`{s.lat:.5f}, {s.lon:.5f}`)")
     lines.append("- **Top public and special-access conifer/mixed groves:**")
     for s in sorted(conifer_pub, key=lambda x: -(x.acres or 0.0))[:10]:
@@ -772,13 +777,16 @@ def run_build(
     cache_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if cfg.paths.areas_geojson is not None and cfg.paths.areas_geojson.exists():
+    if cfg.paths.areas_geojson is not None:
+        if not cfg.paths.areas_geojson.exists():
+            raise ScoutDataError(f"Area boundaries file not found: {cfg.paths.areas_geojson}")
         areas, exclusion = load_areas(cfg.paths.areas_geojson)
-        areas_raw_json = cfg.paths.areas_geojson.read_text(encoding="utf-8")
     else:
         areas = build_default_circle_areas(cfg.lat, cfg.lon)
         exclusion = None
-        areas_raw_json = json.dumps(areas_to_geojson(areas, exclusion))
+
+    unique_areas = tuple({a.area: a for a in areas}.values())
+    areas_raw_json = json.dumps(areas_to_geojson(areas, exclusion))
 
     known_tokens = load_known_landmark_tokens(cfg.paths.area_reference_md)
     special_zones = load_special_access_zones(cfg.paths.special_access_json)
@@ -918,7 +926,7 @@ def run_build(
 
     build_sqlite_graph(
         out_dir / f"{code_lower}_graph.sqlite",
-        areas,
+        unique_areas,
         area_nlcd_stats,
         all_spots,
         scenarios,
@@ -926,16 +934,24 @@ def run_build(
     )
     export_neo4j_cypher(
         out_dir / f"{code_lower}_neo4j_import.cypher",
-        areas,
+        unique_areas,
         all_spots,
         scenarios,
         targets_by_scenario,
+        circle_code=cfg.circle_code,
     )
     if neo4j_uri is not None:
         if not neo4j_password:
             raise ValueError("NEO4J_PASSWORD (or --neo4j-password) is required with --load-neo4j")
         load_into_neo4j(
-            neo4j_uri, neo4j_user, neo4j_password, areas, all_spots, scenarios, targets_by_scenario
+            neo4j_uri,
+            neo4j_user,
+            neo4j_password,
+            unique_areas,
+            all_spots,
+            scenarios,
+            targets_by_scenario,
+            circle_code=cfg.circle_code,
         )
 
     def _fmt(targets: list[ScoredTarget], micro: MicrohabitatKind, limit: int = 4) -> list[str]:
@@ -1015,7 +1031,7 @@ def run_build(
         cfg.circle_code,
         cfg.circle_name,
         live_scenario.label,
-        areas,
+        unique_areas,
         all_spots,
         live_standard,
         owl_targets,
@@ -1034,7 +1050,7 @@ def run_build(
     _write_circle_guide_md(
         circle_guide_path,
         cfg,
-        areas,
+        unique_areas,
         area_nlcd_stats,
         all_spots,
         live_scenario,
@@ -1047,7 +1063,7 @@ def run_build(
     _write_area_scouting_pointers_md(
         out_dir / "area_scouting_pointers.md",
         cfg,
-        areas,
+        unique_areas,
         area_cities,
         area_nlcd_stats,
         all_spots,
@@ -1055,12 +1071,12 @@ def run_build(
         live_all,
     )
     _write_private_outreach_md(
-        out_dir / "private_land_outreach.md", cfg, areas, area_cities, all_spots
+        out_dir / "private_land_outreach.md", cfg, unique_areas, area_cities, all_spots
     )
     _write_owl_guide_md(
         out_dir / f"{code_lower}_owl_guide.md",
         cfg,
-        areas,
+        unique_areas,
         area_cities,
         area_nlcd_stats,
         all_spots,

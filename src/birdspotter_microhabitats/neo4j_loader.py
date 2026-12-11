@@ -38,13 +38,16 @@ def _prepare_payloads(
     spots: list[MicrohabitatSpot],
     scenarios: tuple[WeatherScenario, ...],
     targets_by_scenario: dict[str, list[ScoredTarget]],
+    circle_code: str = "MNBL",
 ) -> dict[str, list[dict[str, object]]]:
+    code = circle_code.strip().upper()
     seen_sp: dict[str, ScoredTarget] = {}
     pref_edges: list[dict[str, object]] = []
     scen_edges: list[dict[str, object]] = []
     micros: set[str] = set()
 
     for scen_id, targets in targets_by_scenario.items():
+        scoped_scen = f"{code}:{scen_id}"
         for tgt in targets:
             if tgt.species not in seen_sp:
                 seen_sp[tgt.species] = tgt
@@ -54,7 +57,7 @@ def _prepare_payloads(
             scen_edges.append(
                 {
                     "species": tgt.species,
-                    "scenario": scen_id,
+                    "scenario": scoped_scen,
                     "score": tgt.score,
                     "weather_fit": tgt.weather_fit,
                 }
@@ -63,10 +66,14 @@ def _prepare_payloads(
         micros.add(sp.microhabitat)
 
     return {
-        "areas": [{"id": a.area, "name": a.name} for a in areas],
+        "areas": [
+            {"id": f"{code}:{a.area}", "area_code": a.area, "circle_code": code, "name": a.name}
+            for a in areas
+        ],
         "scenarios": [
             {
-                "id": s.id,
+                "id": f"{code}:{s.id}",
+                "circle_code": code,
                 "label": s.label,
                 "mean_temp_f": s.mean_temp_f,
                 "snow_depth_in": s.snow_depth_in,
@@ -93,8 +100,9 @@ def _prepare_payloads(
         "scen_edges": scen_edges,
         "spots": [
             {
-                "id": p.spot_id,
-                "area": p.area,
+                "id": f"{code}:{p.spot_id}",
+                "circle_code": code,
+                "area": f"{code}:{p.area}",
                 "micro": p.microhabitat,
                 "name": p.name,
                 "source": p.source,
@@ -119,9 +127,10 @@ def export_neo4j_cypher(
     spots: list[MicrohabitatSpot],
     scenarios: tuple[WeatherScenario, ...],
     targets_by_scenario: dict[str, list[ScoredTarget]],
+    circle_code: str = "MNBL",
 ) -> None:
     """Write idempotent Neo4j Community Edition DDL and MERGE-on-key Cypher import script."""
-    data = _prepare_payloads(areas, spots, scenarios, targets_by_scenario)
+    data = _prepare_payloads(areas, spots, scenarios, targets_by_scenario, circle_code=circle_code)
     lines: list[str] = [
         "// Neo4j Community Edition schema and import for CBC Microhabitat Graph",
         *(f"{stmt};" for stmt in CONSTRAINTS_AND_INDEXES),
@@ -136,12 +145,19 @@ def export_neo4j_cypher(
             lines.append(f"{cypher};")
             lines.append("")
 
-    _emit_batch(data["areas"], "MERGE (a:Area {id: row.id}) SET a.name = row.name")
+    _emit_batch(
+        data["areas"],
+        (
+            "MERGE (a:Area {id: row.id}) "
+            "SET a.name = row.name, a.area_code = row.area_code, a.circle_code = row.circle_code"
+        ),
+    )
     _emit_batch(
         data["scenarios"],
         (
             "MERGE (w:WeatherScenario {id: row.id}) "
-            "SET w.label = row.label, w.mean_temp_f = row.mean_temp_f, "
+            "SET w.circle_code = row.circle_code, w.label = row.label, "
+            "w.mean_temp_f = row.mean_temp_f, "
             "w.snow_depth_in = row.snow_depth_in, w.lakes_frozen_share = row.lakes_frozen_share"
         ),
     )
@@ -176,8 +192,9 @@ def export_neo4j_cypher(
         data["spots"],
         (
             "MERGE (p:Spot {id: row.id}) "
-            "SET p.name = row.name, p.source = row.source, p.lat = row.lat, p.lon = row.lon, "
-            "p.acres = row.acres, p.slope_deg = row.slope_deg, p.aspect_deg = row.aspect_deg, "
+            "SET p.circle_code = row.circle_code, p.name = row.name, p.source = row.source, "
+            "p.lat = row.lat, p.lon = row.lon, p.acres = row.acres, "
+            "p.slope_deg = row.slope_deg, p.aspect_deg = row.aspect_deg, "
             "p.access_tier = row.access_tier, p.access_note = row.access_note, "
             "p.is_known_landmark = row.is_known_landmark, p.detail = row.detail"
         ),
@@ -206,9 +223,10 @@ def load_into_neo4j(
     spots: list[MicrohabitatSpot],
     scenarios: tuple[WeatherScenario, ...],
     targets_by_scenario: dict[str, list[ScoredTarget]],
+    circle_code: str = "MNBL",
 ) -> None:
     """Load the scouting graph into Neo4j Community Edition using parameterized batched writes."""
-    data = _prepare_payloads(areas, spots, scenarios, targets_by_scenario)
+    data = _prepare_payloads(areas, spots, scenarios, targets_by_scenario, circle_code=circle_code)
     with GraphDatabase.driver(uri, auth=(user, password)) as driver:
         driver.verify_connectivity()
         with driver.session() as session:
@@ -218,13 +236,18 @@ def load_into_neo4j(
             steps: tuple[tuple[str, str], ...] = (
                 (
                     "areas",
-                    "UNWIND $rows AS row MERGE (a:Area {id: row.id}) SET a.name = row.name",
+                    (
+                        "UNWIND $rows AS row MERGE (a:Area {id: row.id}) "
+                        "SET a.name = row.name, a.area_code = row.area_code, "
+                        "a.circle_code = row.circle_code"
+                    ),
                 ),
                 (
                     "scenarios",
                     (
                         "UNWIND $rows AS row MERGE (w:WeatherScenario {id: row.id}) "
-                        "SET w.label = row.label, w.mean_temp_f = row.mean_temp_f, "
+                        "SET w.circle_code = row.circle_code, w.label = row.label, "
+                        "w.mean_temp_f = row.mean_temp_f, "
                         "w.snow_depth_in = row.snow_depth_in, "
                         "w.lakes_frozen_share = row.lakes_frozen_share"
                     ),
@@ -269,7 +292,8 @@ def load_into_neo4j(
                     "spots",
                     (
                         "UNWIND $rows AS row MERGE (p:Spot {id: row.id}) "
-                        "SET p.name = row.name, p.source = row.source, p.lat = row.lat, "
+                        "SET p.circle_code = row.circle_code, p.name = row.name, "
+                        "p.source = row.source, p.lat = row.lat, "
                         "p.lon = row.lon, p.acres = row.acres, p.slope_deg = row.slope_deg, "
                         "p.aspect_deg = row.aspect_deg, p.access_tier = row.access_tier, "
                         "p.access_note = row.access_note, "

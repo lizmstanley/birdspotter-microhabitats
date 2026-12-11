@@ -137,10 +137,14 @@ def points_in_ring_vec(
     return inside
 
 
+def natural_area_key(code: str) -> tuple[int, int, str]:
+    if code.isdigit():
+        return (0, int(code), code)
+    return (1, 0, code)
+
+
 def _natural_area_key(area: AreaPolygon) -> tuple[int, int, str]:
-    if area.area.isdigit():
-        return (0, int(area.area), area.area)
-    return (1, 0, area.area)
+    return natural_area_key(area.area)
 
 
 def build_default_circle_areas(
@@ -236,33 +240,35 @@ def load_areas(path: Path) -> tuple[tuple[AreaPolygon, ...], AreaPolygon | None]
         if not isinstance(geom, dict):
             continue
         gtype = geom.get("type")
-        if gtype == "Polygon":
-            coords = geom["coordinates"][0]
-        elif gtype == "MultiPolygon" and geom["coordinates"]:
-            coords = geom["coordinates"][0][0]
+        outer_rings: list[list[list[float]]] = []
+        if gtype == "Polygon" and geom.get("coordinates"):
+            outer_rings = [geom["coordinates"][0]]
+        elif gtype == "MultiPolygon" and geom.get("coordinates"):
+            outer_rings = [poly[0] for poly in geom["coordinates"] if poly and poly[0]]
         else:
             continue
         props = feat.get("properties") or {}
         kind = props.get("kind")
-        ring = tuple((float(pt[0]), float(pt[1])) for pt in coords)
-        lons = [pt[0] for pt in ring]
-        lats = [pt[1] for pt in ring]
         raw_area = props.get("area") or props.get("code")
         area_code = str(raw_area).strip() if raw_area is not None else str(idx + 1)
         name = str(props.get("name") or f"Area {area_code}")
-        poly = AreaPolygon(
-            area=area_code,
-            name=name,
-            ring=ring,
-            min_lon=min(lons),
-            max_lon=max(lons),
-            min_lat=min(lats),
-            max_lat=max(lats),
-        )
-        if kind == "not-counted":
-            exclusion = poly
-        elif kind in (None, "area"):
-            areas.append(poly)
+        for coords in outer_rings:
+            ring = tuple((float(pt[0]), float(pt[1])) for pt in coords)
+            lons = [pt[0] for pt in ring]
+            lats = [pt[1] for pt in ring]
+            poly = AreaPolygon(
+                area=area_code,
+                name=name,
+                ring=ring,
+                min_lon=min(lons),
+                max_lon=max(lons),
+                min_lat=min(lats),
+                max_lat=max(lats),
+            )
+            if kind == "not-counted":
+                exclusion = poly
+            elif kind in (None, "area"):
+                areas.append(poly)
     areas.sort(key=_natural_area_key)
     return tuple(areas), exclusion
 
@@ -317,13 +323,25 @@ def read_nlcd_grid(
 ) -> tuple[npt.NDArray[np.uint8], float, float]:
     with tifffile.TiffFile(tiff_path) as tif:
         geo = tif.geotiff_metadata
-        if not geo or "ModelTransformation" not in geo:
-            raise ScoutDataError(f"NLCD GeoTIFF missing ModelTransformation: {tiff_path}")
-        transform = geo["ModelTransformation"]
-        left = float(transform[0][3])
-        top = float(transform[1][3])
+        if not geo:
+            raise ScoutDataError(f"NLCD GeoTIFF missing GeoTIFF metadata: {tiff_path}")
+        if "ModelTransformation" in geo:
+            transform = geo["ModelTransformation"]
+            left = float(transform[0][3])
+            top = float(transform[1][3])
+        elif "ModelTiepoint" in geo and "ModelPixelScale" in geo:
+            tie = geo["ModelTiepoint"]
+            scale = geo["ModelPixelScale"]
+            left = float(tie[3]) - float(tie[0]) * float(scale[0])
+            top = float(tie[4]) + float(tie[1]) * float(scale[1])
+        else:
+            raise ScoutDataError(
+                f"NLCD GeoTIFF missing ModelTransformation and ModelTiepoint: {tiff_path}"
+            )
         values = tif.asarray()
-    return values, left, top
+    if values.ndim != 2:
+        raise ScoutDataError(f"Expected 2D NLCD raster, got shape {values.shape}: {tiff_path}")
+    return np.asarray(values, dtype=np.uint8), left, top
 
 
 def extract_connected_patches(

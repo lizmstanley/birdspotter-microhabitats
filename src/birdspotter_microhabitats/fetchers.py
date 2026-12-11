@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -79,10 +80,33 @@ def fetch_json_cached(
     return parsed
 
 
-def _cache_file(cache_dir: Path, circle_code: str, legacy_name: str, templated_name: str) -> Path:
-    if circle_code.upper() == "MNBL" and (cache_dir / legacy_name).exists():
+_MNBL_LEGACY_BBOX = (-93.373, 44.703, -93.067, 44.922)
+
+
+def bbox_cache_tag(bbox: tuple[float, float, float, float]) -> str:
+    min_lon, min_lat, max_lon, max_lat = bbox
+    key = f"{min_lon:.4f},{min_lat:.4f},{max_lon:.4f},{max_lat:.4f}"
+    return hashlib.sha256(key.encode("ascii")).hexdigest()[:10]
+
+
+def _matches_mnbl_legacy_bbox(bbox: tuple[float, float, float, float]) -> bool:
+    return all(abs(a - b) <= 0.025 for a, b in zip(bbox, _MNBL_LEGACY_BBOX, strict=True))
+
+
+def _cache_file(
+    cache_dir: Path,
+    circle_code: str,
+    bbox: tuple[float, float, float, float],
+    legacy_name: str,
+    templated_name: str,
+) -> Path:
+    if (
+        circle_code.upper() == "MNBL"
+        and _matches_mnbl_legacy_bbox(bbox)
+        and (cache_dir / legacy_name).exists()
+    ):
         return cache_dir / legacy_name
-    return cache_dir / templated_name.format(code=circle_code.lower())
+    return cache_dir / templated_name.format(code=circle_code.lower(), bbox=bbox_cache_tag(bbox))
 
 
 def fetch_usgs_3dep_dem(
@@ -113,8 +137,9 @@ def fetch_usgs_3dep_dem(
     cache_path = _cache_file(
         cache_dir,
         circle_code,
+        bbox,
         f"usgs_3dep_{width}x{height}.tif",
-        f"usgs_3dep_{{code}}_{width}x{height}.tif",
+        f"usgs_3dep_{{code}}_{{bbox}}_{width}x{height}.tif",
     )
     raw = fetch_bytes_cached(cache_path, url)
     if raw is None:
@@ -202,11 +227,19 @@ def fetch_osm_public_access(
         return []
 
     pub_cache = _cache_file(
-        cache_dir, circle_code, "osm_public_access.json", "osm_public_access_{code}.json"
+        cache_dir,
+        circle_code,
+        bbox,
+        "osm_public_access.json",
+        "osm_public_access_{code}_{bbox}.json",
     )
     elements = _run_overpass(pub_cache, way_query)
     rel_cache = _cache_file(
-        cache_dir, circle_code, "osm_public_relations.json", "osm_public_relations_{code}.json"
+        cache_dir,
+        circle_code,
+        bbox,
+        "osm_public_relations.json",
+        "osm_public_relations_{code}_{bbox}.json",
     )
     if rel_cache.exists():
         with rel_cache.open(encoding="utf-8") as f:
@@ -442,7 +475,7 @@ def fetch_dnr_springs(
         f"env_mn_springs_inventory/FeatureServer/0/query?{params}"
     )
     cache_path = _cache_file(
-        cache_dir, circle_code, "dnr_springs_mnbl.json", "dnr_springs_{code}.json"
+        cache_dir, circle_code, bbox, "dnr_springs_mnbl.json", "dnr_springs_{code}_{bbox}.json"
     )
     payload = fetch_json_cached(cache_path, url)
     if payload is None:
@@ -541,7 +574,7 @@ def fetch_osm_microhabitats(
         "https://overpass-api.de/api/interpreter",
     )
     cache_path = _cache_file(
-        cache_dir, circle_code, "osm_mnbl.json", "osm_microhabitats_{code}.json"
+        cache_dir, circle_code, bbox, "osm_mnbl.json", "osm_microhabitats_{code}_{bbox}.json"
     )
     payload: dict[str, object] | None = None
     for ov_url in overpass_urls:

@@ -155,16 +155,16 @@ def build_ecological_baseline_profiles() -> dict[str, EffortAdjustedProfileRow]:
 
         profiles[eco.species] = EffortAdjustedProfileRow(
             species=eco.species,
-            mnbl_cd=1,
+            mnbl_cd=-1,
             mnbl_cw=0,
-            mnbl_rec_cd=1,
+            mnbl_rec_cd=-1,
             mnbl_rec_cw=0,
-            close_neighbor_rec_cd=5,
-            close_neighbor_weighted=4.0,
-            near_100km_rec_cd=10,
-            reg_cd=20,
-            reg_cw=2,
-            cw_miss_share=0.05,
+            close_neighbor_rec_cd=0,
+            close_neighbor_weighted=0.0,
+            near_100km_rec_cd=0,
+            reg_cd=0,
+            reg_cw=0,
+            cw_miss_share=0.0,
             noct_odds_ratio=noct_or,
             feed_odds_ratio=feed_or,
             foot_odds_ratio=foot_or,
@@ -471,7 +471,8 @@ def score_targets(
         prof = profiles.get(eco.species)
         if prof is None:
             continue
-        if require_circle_history and (prof["mnbl_cd"] + prof["mnbl_cw"]) == 0:
+        is_baseline = prof["mnbl_cd"] < 0
+        if require_circle_history and (is_baseline or (prof["mnbl_cd"] + prof["mnbl_cw"]) == 0):
             continue
 
         temp_or = prof["mild_odds_ratio"] if is_mild else (1.0 / max(prof["mild_odds_ratio"], 0.15))
@@ -487,10 +488,14 @@ def score_targets(
         )
         weather_mult = min(3.2, (temp_or * water_or * snow_or) ** (1.0 / 3.0))
 
-        plausibility = math.log1p(
-            2.0 * prof["close_neighbor_weighted"]
-            + 2.0 * prof["mnbl_rec_cd"]
-            + 2.5 * prof["mnbl_rec_cw"]
+        plausibility = (
+            math.log1p(8.0)
+            if is_baseline
+            else math.log1p(
+                2.0 * prof["close_neighbor_weighted"]
+                + 2.0 * prof["mnbl_rec_cd"]
+                + 2.5 * prof["mnbl_rec_cw"]
+            )
         )
         score = round(plausibility * weather_mult, 2)
 
@@ -523,10 +528,18 @@ def score_targets(
                 score=score,
                 weather_fit=weather_fit,
                 effort_fit=effort_fit,
-                mnbl_recent=f"{prof['mnbl_rec_cd']} cd / {prof['mnbl_rec_cw']} cw",
-                mnbl_all_time=f"{prof['mnbl_cd']} cd / {prof['mnbl_cw']} cw",
-                close_neighbor_hits=prof["close_neighbor_rec_cd"],
-                cw_miss_pct=round(100.0 * prof["cw_miss_share"], 1),
+                mnbl_recent=(
+                    "n/a (baseline)"
+                    if is_baseline
+                    else f"{prof['mnbl_rec_cd']} cd / {prof['mnbl_rec_cw']} cw"
+                ),
+                mnbl_all_time=(
+                    "n/a (baseline)"
+                    if is_baseline
+                    else f"{prof['mnbl_cd']} cd / {prof['mnbl_cw']} cw"
+                ),
+                close_neighbor_hits=0 if is_baseline else prof["close_neighbor_rec_cd"],
+                cw_miss_pct=0.0 if is_baseline else round(100.0 * prof["cw_miss_share"], 1),
                 tactic=eco.tactic,
                 notes=eco.notes,
                 microhabitats=eco.microhabitats,

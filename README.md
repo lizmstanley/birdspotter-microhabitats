@@ -34,6 +34,15 @@ That looks up the circle's coordinates and count date, fetches public GIS layers
 
 Pass `--areas path/to/areas.geojson` to group by your count areas and `--audubon-dir path/to/CBC_Data_Request` to add effort-controlled regional CBC historical odds ratios.
 
+## Adapting to Your Region (AI Skill)
+
+This repository includes a cross-tool Agent Skill at `.agents/skills/adapt-region/SKILL.md` (with a local validator at `.agents/skills/adapt-region/scripts/check_inputs.py`) to help you discover state/county GIS feeds (such as groundwater springs, public land parcels, or thermal outflows), configure local special-access rules, and validate an optional Audubon CBC data download.
+
+- **Codex, Gemini CLI, Cursor, GitHub Copilot, Antigravity:** discovers `.agents/skills/adapt-region/SKILL.md` and root `AGENTS.md` automatically.
+- **Claude Code:** loads `CLAUDE.md` (which imports `AGENTS.md`) and points to `.agents/skills/adapt-region/SKILL.md` on demand.
+
+Ask your coding assistant to use the `adapt-region` skill for your CBC circle code or birding area.
+
 ## Custom Config Setup
 
 ```sh

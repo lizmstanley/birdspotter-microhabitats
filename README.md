@@ -36,12 +36,36 @@ Pass `--areas path/to/areas.geojson` to group by your count areas and `--audubon
 
 ## Adapting to Your Region (AI Skill)
 
-This repository includes a cross-tool Agent Skill at `.agents/skills/adapt-region/SKILL.md` (with a local validator at `.agents/skills/adapt-region/scripts/check_inputs.py`) to help you discover state/county GIS feeds (such as groundwater springs, public land parcels, or thermal outflows), configure local special-access rules, and validate an optional Audubon CBC data download.
+The national layers (`build --circle`) work out of the box across the contiguous US, but the biggest jump in usefulness comes from state and county GIS feeds (such as state groundwater spring inventories, Wildlife Management Areas, county parks, or thermal outflows), local special-access rules, and an optional Audubon CBC data download.
 
-- **Codex, Gemini CLI, Cursor, GitHub Copilot, Antigravity:** discovers `.agents/skills/adapt-region/SKILL.md` and root `AGENTS.md` automatically.
-- **Claude Code:** loads `CLAUDE.md` (which imports `AGENTS.md`) and points to `.agents/skills/adapt-region/SKILL.md` on demand.
+This repository bundles a cross-tool Agent Skill at `.agents/skills/adapt-region/SKILL.md` along with a local validator script at `.agents/skills/adapt-region/scripts/check_inputs.py` to walk through that setup:
 
-Ask your coding assistant to use the `adapt-region` skill for your CBC circle code or birding area.
+- **Codex, Gemini CLI, Cursor, GitHub Copilot, Antigravity:** discover `.agents/skills/adapt-region/SKILL.md` and root `AGENTS.md` automatically.
+- **Claude Code:** loads `CLAUDE.md` (which imports `AGENTS.md`) and reads `.agents/skills/adapt-region/SKILL.md` on demand.
+
+### How to use the skill
+
+1. Clone this repository and open it in your AI coding tool.
+2. Ask your assistant to run the `adapt-region` skill for your circle or birding patch, for example:
+   - *"Use the `adapt-region` skill to set up CBC circle `WIMA` (Madison, WI). Look for Wisconsin groundwater spring and public-land GIS feeds, and help me validate my Audubon CSV folder at `~/cbc_data/`."*
+   - *"Use the `adapt-region` skill for a year-round birding patch around Duluth, MN (46.7867, -92.1005) with custom park boundaries in `my_areas.geojson`."*
+3. The assistant will confirm your scope, search for up to 3 authoritative open-licensed state/county HTTPS feeds, help configure local special-access zones (escorts, utility property, gated refuges), validate your inputs, run the build, and verify that zero `private_outreach_candidate` spots appear in counter KMLs or public exports.
+
+### Validating inputs and outputs directly
+
+You can also run the bundled validator script yourself (uses Python's standard library only; scans the compact `Effort_Summary_Report.csv` instead of the 1+ GB `Circle_Species_Report.csv`):
+
+```sh
+# Check an Audubon CBC download folder and custom area polygons before building
+python3 .agents/skills/adapt-region/scripts/check_inputs.py \
+  --audubon-dir audubon/CBC_Data_Request \
+  --circle MNBL \
+  --areas data/circle-areas.json
+
+# Verify built outputs have zero private-land spots in counter KML files
+python3 .agents/skills/adapt-region/scripts/check_inputs.py \
+  --output-dir output/mnbl
+```
 
 ## Custom Config Setup
 

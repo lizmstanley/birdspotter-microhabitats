@@ -41,7 +41,7 @@ The national layers (`build --circle`) work out of the box across the contiguous
 
 This repository bundles a cross-tool Agent Skill at `.agents/skills/adapt-region/SKILL.md` along with a local validator script at `.agents/skills/adapt-region/scripts/check_inputs.py` to walk through that setup:
 
-- **Codex, Gemini CLI, Cursor, GitHub Copilot, Antigravity:** discover `.agents/skills/adapt-region/SKILL.md` and root `AGENTS.md` automatically.
+- **Codex, Gemini CLI, GitHub Copilot, Antigravity:** discover `.agents/skills/adapt-region/SKILL.md` and root `AGENTS.md` automatically.
 - **Claude Code:** loads `CLAUDE.md` (which imports `AGENTS.md`) and reads `.agents/skills/adapt-region/SKILL.md` on demand.
 
 ### How to use the skill

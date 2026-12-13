@@ -20,6 +20,7 @@ from birdspotter_microhabitats.graph_store import (
 )
 from birdspotter_microhabitats.mcp_server import create_server
 from birdspotter_microhabitats.public_sources import lookup_audubon_circle
+from birdspotter_microhabitats.published import reweather_published_dataset
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,6 +126,38 @@ def main(argv: list[str] | None = None) -> int:
         help="Exclude private-land outreach candidates.",
     )
 
+    r_parser = sub.add_parser(
+        "reweather",
+        help=(
+            "Re-score a published microhabitat JSON for a CBC Forecast file "
+            "(local files only, no network)."
+        ),
+    )
+    r_parser.add_argument(
+        "--published", type=Path, required=True, help="Published microhabitat JSON to read."
+    )
+    r_parser.add_argument(
+        "--profiles",
+        type=Path,
+        required=True,
+        help="Species profiles JSON a full build with Audubon CSVs caches in cache/.",
+    )
+    r_parser.add_argument(
+        "--forecast", type=Path, required=True, help="CBC Forecast output JSON to score for."
+    )
+    r_parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Where to write the new published JSON (defaults to overwriting --published).",
+    )
+    r_parser.add_argument(
+        "--require-circle-history",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Only score species recorded in the circle (default on, as for MNBL).",
+    )
+
     m_parser = sub.add_parser("serve-mcp", help="Run the stdio MCP server over the local graph.")
     m_parser.add_argument("--db", type=Path, default=Path("output/mnbl_graph.sqlite"))
 
@@ -163,6 +196,17 @@ def main(argv: list[str] | None = None) -> int:
             neo4j_uri=args.neo4j_uri if args.load_neo4j else None,
             neo4j_user=args.neo4j_user,
             neo4j_password=args.neo4j_password,
+        )
+        sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+        return 0
+
+    if args.cmd == "reweather":
+        summary = reweather_published_dataset(
+            args.published,
+            args.profiles,
+            args.forecast,
+            args.output if args.output is not None else args.published,
+            require_circle_history=args.require_circle_history,
         )
         sys.stdout.write(json.dumps(summary, indent=2) + "\n")
         return 0

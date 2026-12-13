@@ -57,6 +57,6 @@ python3 .agents/skills/adapt-region/scripts/check_inputs.py \
 
 Check:
 
-- `leaked_private_kmls` is empty.
+- `leaked_private_kmls` and `leaked_private_published` are empty.
 - Spot-check 2 areas with `uv run birdspotter-microhabitats query --db <SQLITE> --area <N> --public-only` to verify species fit the biome and season.
 - If code changed, run the repo checks in `AGENTS.md`.

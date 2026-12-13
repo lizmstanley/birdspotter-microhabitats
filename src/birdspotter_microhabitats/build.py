@@ -43,7 +43,6 @@ from birdspotter_microhabitats.models import (
     ScoredTarget,
     ScoutDataError,
     SpecialAccessZone,
-    SpeciesTier,
     WeatherScenario,
 )
 from birdspotter_microhabitats.neo4j_loader import export_neo4j_cypher, load_into_neo4j
@@ -51,6 +50,17 @@ from birdspotter_microhabitats.public_sources import (
     bbox_overlaps_minnesota,
     fetch_live_weather_forecast,
     fetch_nlcd_geotiff,
+)
+from birdspotter_microhabitats.published import (
+    AreaHabitatStats,
+    PublishedCircle,
+    PublishedSpot,
+    active_species_tiers,
+    build_published_dataset,
+    load_forecast_scenario,
+    select_microhabitat_targets,
+    weather_summary_for_microhabitat,
+    write_published_dataset,
 )
 from birdspotter_microhabitats.scoring import compute_effort_adjusted_profiles, score_targets
 
@@ -89,28 +99,7 @@ def _load_live_scenario(path: Path | None) -> WeatherScenario:
             snow_depth_in=1.0,
             lakes_frozen_share=0.0,
         )
-    with path.open(encoding="utf-8") as f:
-        raw = json.load(f)
-    inputs = raw["inputs"]
-    low_f = float(inputs["low_f"]["value"])
-    high_f = float(inputs["high_f"]["value"])
-    snow_in = float(inputs["snow_depth_in"]["value"])
-    lakes_frozen = 0.0
-    for item in raw.get("added_inputs", []):
-        if item.get("name") == "lakes_frozen_share":
-            lakes_frozen = float(item["value"])
-    mean_f = round(0.5 * (low_f + high_f), 1)
-    date_s = str(raw.get("date") or "upcoming")
-    return WeatherScenario(
-        id="dec19_2026_forecast",
-        label=(
-            f"Forecast {date_s} ({low_f:.0f}-{high_f:.0f} F, "
-            f"{snow_in:.1f} in snow, {int(100 * lakes_frozen)}% lakes frozen)"
-        ),
-        mean_temp_f=mean_f,
-        snow_depth_in=snow_in,
-        lakes_frozen_share=lakes_frozen,
-    )
+    return load_forecast_scenario(path)
 
 
 def _extract_nlcd_spots_and_stats(
@@ -280,54 +269,50 @@ def _outreach_pitch(micro: MicrohabitatKind) -> str:
     return pitches.get(micro, "Potential winter microhabitat or feeder recruitment")
 
 
-def _weather_summary_for_microhabitat(
-    micro: MicrohabitatKind,
-    scenario: WeatherScenario,
-    matched_targets: list[ScoredTarget],
-) -> str:
-    is_mild = scenario.mean_temp_f >= 24.0
-    is_open = scenario.lakes_frozen_share <= 0.4
-    is_low_snow = scenario.snow_depth_in <= 2.5
+def _published_area_stats(
+    areas: tuple[AreaPolygon, ...], area_nlcd_stats: dict[str, dict[str, float]]
+) -> dict[str, AreaHabitatStats]:
+    natural_keys = (
+        "conifer_mixed_acres",
+        "deciduous_acres",
+        "woody_wetland_acres",
+        "emergent_wetland_acres",
+        "open_grass_ag_scrub_acres",
+        "open_water_acres",
+    )
+    published: dict[str, AreaHabitatStats] = {}
+    for area in areas:
+        stats = area_nlcd_stats.get(area.area, {})
+        total = stats.get("total_acres", 0.0)
+        if total <= 0:
+            continue
+        natural = round(sum(stats.get(k, 0.0) for k in natural_keys), 1)
+        published[area.area] = {
+            "totalAcres": total,
+            "naturalAcres": natural,
+            "developedPct": round(100.0 * (total - natural) / total),
+        }
+    return published
 
-    boosted = [t.species for t in matched_targets if t.weather_fit != "weather-neutral"][:3]
-    boost_txt = f" Weather-favored here: {', '.join(boosted)}." if boosted else ""
 
-    if micro in {"groundwater_seep", "warm_water_outflow", "open_water_pocket"}:
-        if not is_open:
-            return (
-                "Cold freeze concentrates open-water and seep birds into unfrozen pockets here."
-                + boost_txt
-            )
-        return (
-            "Mild, open-water conditions allow lingering waterfowl and seep specialists to stay."
-            + boost_txt
+def _published_spots(spots: list[MicrohabitatSpot]) -> list[PublishedSpot]:
+    return [
+        PublishedSpot(
+            id=s.spot_id,
+            area=s.area,
+            name=s.name,
+            microhabitat=s.microhabitat,
+            habitat_label=HABITAT_LABELS.get(s.microhabitat, s.microhabitat.replace("_", " ")),
+            access_tier=s.access_tier,
+            access_label=ACCESS_LABELS.get(s.access_tier, s.access_tier),
+            access_note=s.access_note,
+            detail=s.detail,
+            lat=round(s.lat, 5),
+            lng=round(s.lon, 5),
         )
-    if micro == "south_facing_wooded_bluff":
-        if not is_mild:
-            return (
-                "Cold weather makes sun-warmed, wind-sheltered south-facing bluffs prime refuges."
-                + boost_txt
-            )
-        return (
-            "Sheltered south-facing slope holds lingering berry-eaters and roosting birds."
-            + boost_txt
-        )
-    if micro in {"open_grass_brush_edge", "emergent_wetland"}:
-        if is_low_snow:
-            return (
-                "Low snow cover keeps grass seedheads and marsh margins open for hunting/foraging."
-                + boost_txt
-            )
-        return (
-            "Deep snow pushes open-country flocks onto plowed roadsides, manure spreads, and edges."
-            + boost_txt
-        )
-    if micro in {"conifer_grove", "conifer_cemetery_roost"}:
-        return (
-            "Dense evergreens provide windbreak shelter and daytime roosts regardless of snow."
-            + boost_txt
-        )
-    return f"Conditioned on {scenario.label}.{boost_txt}"
+        for s in spots
+        if s.access_tier != "private_outreach_candidate"
+    ]
 
 
 def _write_map_preview_html(
@@ -732,7 +717,7 @@ def _write_circle_guide_md(
         if not items:
             continue
         matched = [t for t in live_standard + owl_targets if micro in t.microhabitats]
-        summary = _weather_summary_for_microhabitat(micro, live_scenario, matched)
+        summary = weather_summary_for_microhabitat(micro, live_scenario, matched)
         lines.append(f"### {HABITAT_LABELS.get(micro, micro)} ({len(items)} accessible spots)")
         lines.append(f"*{summary}*")
         for s in _pick_diverse_spots(items, limit=6):
@@ -906,11 +891,7 @@ def run_build(
     )
     scenarios = (live_scenario, cold_scenario)
 
-    active_tiers: frozenset[SpeciesTier] = (
-        frozenset({"unusual_target", "owl_guide", "boreal_irruptive"})
-        if cfg.include_boreal
-        else frozenset({"unusual_target", "owl_guide"})
-    )
+    active_tiers = active_species_tiers(cfg.include_boreal)
     require_hist = cfg.require_circle_history and used_audubon_history
     live_all = score_targets(
         profiles, live_scenario, active_tiers, require_circle_history=require_hist
@@ -962,8 +943,6 @@ def run_build(
         ][:limit]
 
     def _structured_targets(micro: MicrohabitatKind) -> list[dict[str, str]]:
-        matched_std = [t for t in live_standard if micro in t.microhabitats][:5]
-        matched_owls = [t for t in owl_targets if micro in t.microhabitats][:3]
         return [
             {
                 "species": t.species,
@@ -973,7 +952,7 @@ def run_build(
                 "tactic": t.tactic,
                 "owl_window": t.owl_window,
             }
-            for t in [*matched_std, *matched_owls]
+            for t in select_microhabitat_targets(micro, live_standard, owl_targets)
         ]
 
     features: list[dict[str, object]] = []
@@ -1003,7 +982,7 @@ def run_build(
                     "is_known_landmark": s.is_known_landmark,
                     "detail": s.detail,
                     "forecast_label": live_scenario.label,
-                    "weather_summary": _weather_summary_for_microhabitat(
+                    "weather_summary": weather_summary_for_microhabitat(
                         s.microhabitat, live_scenario, matched_all
                     ),
                     "targets": _structured_targets(s.microhabitat),
@@ -1025,6 +1004,22 @@ def run_build(
     }
     geojson_path = out_dir / f"{code_lower}_microhabitats.geojson"
     geojson_path.write_text(json.dumps(spots_geojson, indent=2), encoding="utf-8")
+    published_path = out_dir / f"{code_lower}-microhabitats.json"
+    write_published_dataset(
+        published_path,
+        build_published_dataset(
+            PublishedCircle(
+                circle_code=cfg.circle_code,
+                circle_name=cfg.circle_name,
+                attribution=AUDUBON_CREDIT,
+                area_stats=_published_area_stats(unique_areas, area_nlcd_stats),
+            ),
+            _published_spots(all_spots),
+            live_scenario,
+            live_standard,
+            owl_targets,
+        ),
+    )
 
     kml_stats = export_kml_bundle(
         out_dir / "kml",
@@ -1094,4 +1089,5 @@ def run_build(
         "kml": kml_stats,
         "circle_guide": str(circle_guide_path),
         "microhabitats_geojson": str(geojson_path),
+        "published_json": str(published_path),
     }

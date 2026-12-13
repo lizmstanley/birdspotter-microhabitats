@@ -188,14 +188,20 @@ def check_output_dir(output_dir: Path) -> dict[str, object]:
         text = kml_path.read_text(encoding="utf-8", errors="replace")
         if "private_outreach_candidate" in text:
             leaked_private_kmls.append(kml_path.name)
+    leaked_private_published = [
+        p.name
+        for p in sorted(output_dir.glob("*-microhabitats.json"))
+        if "private_outreach_candidate" in p.read_text(encoding="utf-8", errors="replace")
+    ]
 
     return {
-        "ok": len(geojsons) > 0 and len(leaked_private_kmls) == 0,
+        "ok": len(geojsons) > 0 and not leaked_private_kmls and not leaked_private_published,
         "geojson": geojsons[0].name if geojsons else None,
         "access_tiers": tiers,
         "microhabitats": hab_counts,
         "public_kml_count": len(public_kmls),
         "leaked_private_kmls": leaked_private_kmls,
+        "leaked_private_published": leaked_private_published,
     }
 
 

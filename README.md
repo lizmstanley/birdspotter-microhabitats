@@ -29,6 +29,7 @@ That looks up the circle's coordinates and count date, fetches public GIS layers
 
 - `output/mnbl/mnbl_circle_guide.md`: unified guide covering what to look for, where, and under what weather conditions
 - `output/mnbl/mnbl_microhabitats.geojson`: enriched point layer ready to import into CBC Circle Manager (`birdspotter`)
+- `output/mnbl/mnbl-microhabitats.json`: compact published file for web maps (public, special-access, and roadside spots only; private outreach spots excluded)
 - `output/mnbl/kml/`: full-circle and per-area KML 2.2 files (public + special-access + roadside only) plus a separate private-outreach KML
 - `output/mnbl/map_preview.html` and `output/mnbl/mnbl_graph.sqlite`
 
@@ -89,6 +90,23 @@ uv run birdspotter-microhabitats build --config config/bloomington.local.toml --
 ```
 
 Neo4j Browser listens on `http://127.0.0.1:7475` and Bolt on `bolt://127.0.0.1:7688` (configurable via `NEO4J_HTTP_PORT`, `NEO4J_BOLT_PORT`, and `NEO4J_PASSWORD`).
+
+### Re-score the published file for a new forecast
+
+The species picks and weather notes in the published file depend on the forecast, but the spots do not. `reweather` re-scores an existing published file for a CBC Forecast output file without a full rebuild. It reads only local files, makes no network calls, and needs no `cache/` directory:
+
+```sh
+uv run birdspotter-microhabitats reweather \
+  --published path/to/mnbl-microhabitats.json \
+  --profiles path/to/mnbl-profiles.json \
+  --forecast path/to/cbc-forecast.json
+```
+
+- `--profiles` is the cache file a full build with a local Audubon download writes: `cache/effort_adjusted_profiles_<code>.json`, or `cache/effort_adjusted_profiles.json` for MNBL when that older file already exists.
+- `--output` writes somewhere else; without it the command overwrites `--published`.
+- `--no-require-circle-history` also scores species never recorded in the circle; the default matches MNBL.
+
+The circle fields, spots, area stats, access notes, and attribution stay as they are. The forecast line, target species, weather notes, and each spot's links to them come from the forecast. The file carries `schemaVersion: 1`; any change that breaks its format bumps the number.
 
 ### Query via CLI or MCP
 
